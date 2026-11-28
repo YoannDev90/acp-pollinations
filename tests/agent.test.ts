@@ -3,7 +3,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
-import type { SessionConfigOption, SessionConfigSelectGroup, ClientSessionCapabilities, NewSessionRequest } from "@agentclientprotocol/sdk";
+import type {
+  SessionConfigOption,
+  SessionConfigSelectGroup,
+  ClientSessionCapabilities,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
+  NewSessionRequest,
+} from "@agentclientprotocol/sdk";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import type { AgentConfig, ResolveConfigOptions } from "../src/config.js";
@@ -29,8 +36,16 @@ type OpArgs = { cwd: string; server: FakeLlmServer; harness: Harness; agent: Pol
 /** Harness-level knobs {@link withAgent} forwards to the in-process client. */
 type ClientKnobs = {
   permissionUnsupported?: boolean;
-  capabilities?: { fs?: boolean; terminal?: boolean; session?: ClientSessionCapabilities };
+  capabilities?: {
+    fs?: boolean;
+    terminal?: boolean;
+    session?: ClientSessionCapabilities;
+    elicitation?: { form?: boolean; url?: boolean };
+  };
   mcpServers?: NewSessionRequest["mcpServers"];
+  answerElicitation?: (
+    request: CreateElicitationRequest,
+  ) => CreateElicitationResponse | Promise<CreateElicitationResponse>;
 };
 
 /**
@@ -2819,6 +2834,89 @@ describe("multimodal prompts", () => {
       const user = server.requests[0]?.messages.at(-1);
       expect(user?.content).toBe("[audio audio/ogg is not supported]");
     });
+  });
+});
+
+describe("elicitation", () => {
+  it("lets the model ask the client and uses the answer", async () => {
+    await withAgent(
+      [
+        {
+          toolCalls: [
+            {
+              name: "ask_user",
+              arguments: JSON.stringify({
+                message: "Pick one",
+                fields: { choice: { type: "string", enum: ["a", "b"] } },
+              }),
+            },
+          ],
+        },
+        { text: "got it" },
+      ],
+      {},
+      async ({ server, harness }) => {
+        const result = await harness.prompt("choose");
+        expect(result.stopReason).toBe("end_turn");
+
+        expect(harness.elicitationRequests).toHaveLength(1);
+        expect(harness.elicitationRequests[0]).toMatchObject({
+          sessionId: harness.session.sessionId,
+          mode: "form",
+          message: "Pick one",
+          requestedSchema: {
+            type: "object",
+            properties: { choice: { type: "string", enum: ["a", "b"] } },
+          },
+        });
+
+        const toolResult = server.requests[1]?.messages.find((message) => message.role === "tool");
+        expect(toolResult?.content).toContain('"choice": "a"');
+      },
+      {
+        client: {
+          capabilities: { elicitation: { form: true } },
+          answerElicitation: () => ({ action: "accept", content: { choice: "a" } }),
+        },
+      },
+    );
+  });
+
+  it("completes a URL elicitation through the client", async () => {
+    await withAgent(
+      [
+        {
+          toolCalls: [
+            {
+              name: "ask_user",
+              arguments: JSON.stringify({
+                message: "Authorize",
+                url: "https://example.com/authorize",
+              }),
+            },
+          ],
+        },
+        { text: "done" },
+      ],
+      {},
+      async ({ harness }) => {
+        await harness.prompt("authorize");
+
+        const request = harness.elicitationRequests[0];
+        expect(request?.mode).toBe("url");
+        if (request?.mode !== "url") throw new Error("expected a URL elicitation");
+        expect(request.url).toBe("https://example.com/authorize");
+        expect(harness.elicitationCompletions).toEqual([
+          { elicitationId: request.elicitationId },
+        ]);
+      },
+      {
+        client: {
+          capabilities: { elicitation: { url: true } },
+          answerElicitation: () => ({ action: "accept" }),
+        },
+      },
+    );
   });
 });
 

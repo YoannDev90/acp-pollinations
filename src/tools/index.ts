@@ -284,7 +284,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
     function: {
       name: "ask_user",
       description:
-        "Ask the user a structured question through the ACP client. Use it for a genuinely ambiguous choice instead of guessing. `fields` is a flat JSON Schema `properties` object with primitive types. Set `url` to ask the client to open an HTTPS page for an out-of-band step.",
+        "Ask the user a structured question through the ACP client. Use it for a genuinely ambiguous choice instead of guessing. `fields` is a flat JSON Schema `properties` object with primitive types. Set `url` to ask the client to open an HTTP(S) page for an out-of-band step.",
       parameters: {
         type: "object",
         properties: {
@@ -920,7 +920,12 @@ async function askUserTool(
   if (response.action !== "accept") {
     return { output: `Unsupported elicitation action: ${response.action}`, isError: true };
   }
-  return { output: `The user submitted:\n${JSON.stringify(response.content ?? {}, null, 2)}` };
+  return {
+    output: truncate(
+      `The user submitted:\n${JSON.stringify(response.content ?? {}, null, 2)}`,
+      MAX_OUTPUT_CHARS,
+    ),
+  };
 }
 
 /** Validates the flat, primitive-only property map ACP form mode accepts. */
@@ -931,7 +936,8 @@ function elicitationFields(value: unknown): Record<string, unknown> | undefined 
   }
 
   const primitiveTypes = new Set(["string", "number", "integer", "boolean", "array"]);
-  for (const [name, schema] of Object.entries(value)) {
+  const entries = Object.entries(value);
+  for (const [name, schema] of entries) {
     if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
       throw new ToolError(`Field "${name}" must be a JSON Schema object`);
     }
@@ -942,7 +948,7 @@ function elicitationFields(value: unknown): Record<string, unknown> | undefined 
       );
     }
   }
-  return value as Record<string, unknown>;
+  return entries.length > 0 ? (value as Record<string, unknown>) : undefined;
 }
 
 /** Accepts only absolute HTTP(S) URLs; other schemes are not a user consent flow. */

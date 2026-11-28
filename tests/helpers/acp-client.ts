@@ -15,7 +15,10 @@ import type {
   AgentApp,
   ClientContext,
   ClientSessionCapabilities,
+  CompleteElicitationNotification,
   ContentBlock,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   InitializeResponse,
   NewSessionRequest,
   PromptResponse,
@@ -49,11 +52,20 @@ export type Harness = {
   answerPermission?: (
     request: RequestPermissionRequest,
   ) => string | null | Promise<string | null>;
+  /** Every `elicitation/create` request the agent sent, in order. */
+  elicitationRequests: CreateElicitationRequest[];
+  /** Every `elicitation/complete` notification the agent sent, in order. */
+  elicitationCompletions: CompleteElicitationNotification[];
+  /** Answer to elicitation requests; defaults to accepting `{ answer: "yes" }`. */
+  answerElicitation?: (
+    request: CreateElicitationRequest,
+  ) => CreateElicitationResponse | Promise<CreateElicitationResponse>;
   /** Whether the client advertises `fs`, `terminal`, and session capabilities. */
   capabilities?: {
     fs?: boolean;
     terminal?: boolean;
     session?: ClientSessionCapabilities;
+    elicitation?: { form?: boolean; url?: boolean };
   };
   /** Set when the scenario opens its own session; see `BaseOptions`. */
   skipSession?: boolean;
@@ -81,10 +93,14 @@ type BaseOptions = {
     fs?: boolean;
     terminal?: boolean;
     session?: ClientSessionCapabilities;
+    elicitation?: { form?: boolean; url?: boolean };
   };
   answerPermission?: (
     request: RequestPermissionRequest,
   ) => string | null | Promise<string | null>;
+  answerElicitation?: (
+    request: CreateElicitationRequest,
+  ) => CreateElicitationResponse | Promise<CreateElicitationResponse>;
   /**
    * Leave `session/new` to the test: `runScenario` normally opens one before
    * the scenario runs, which is exactly what a test asserting on `session/new`
@@ -206,10 +222,13 @@ function buildClientApp(options: BaseOptions): ClientAppWithHarness {
     initializeResponse: null as unknown as InitializeResponse,
     cwd: options.cwd,
     permissionRequests: [],
+    elicitationRequests: [],
+    elicitationCompletions: [],
     updates: [],
     terminalCommands: [],
     virtualFiles: new Map(),
     capabilities: options.capabilities,
+    answerElicitation: options.answerElicitation,
     skipSession: options.skipSession,
     mcpServers: options.mcpServers,
     answerPermission: options.answerPermission,
@@ -235,6 +254,16 @@ function buildClientApp(options: BaseOptions): ClientAppWithHarness {
         : { outcome: { outcome: "selected", optionId: answer } };
     });
   }
+
+  app.onRequest(methods.client.elicitation.create, async ({ params }) => {
+    harness.elicitationRequests.push(params);
+    return harness.answerElicitation
+      ? await harness.answerElicitation(params)
+      : { action: "accept", content: { answer: "yes" } };
+  });
+  app.onNotification(methods.client.elicitation.complete, ({ params }) => {
+    harness.elicitationCompletions.push(params);
+  });
 
   app
     .onRequest(methods.client.fs.readTextFile, async ({ params }) => {
@@ -308,6 +337,14 @@ async function runScenario(
       ...(harness.capabilities?.fs === false ? {} : { fs: { readTextFile: true, writeTextFile: true } }),
       ...(harness.capabilities?.terminal === false ? {} : { terminal: true }),
       ...(harness.capabilities?.session ? { session: harness.capabilities.session } : {}),
+      ...(harness.capabilities?.elicitation
+        ? {
+            elicitation: {
+              ...(harness.capabilities.elicitation.form ? { form: {} } : {}),
+              ...(harness.capabilities.elicitation.url ? { url: {} } : {}),
+            },
+          }
+        : {}),
     },
   });
 

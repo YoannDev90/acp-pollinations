@@ -66,7 +66,7 @@ Legend: ✅ implemented, ❌ not implemented (optional in most cases).
 | `ask_user` | ✅ | other | no |
 | `bash` | ✅ | execute | yes |
 
-All built-in tools are confined to the session workspace root set (symlinks resolved).
+File and shell tools are confined to the session workspace root set (symlinks resolved).
 
 ## Client capabilities used
 
