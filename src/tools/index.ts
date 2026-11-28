@@ -490,6 +490,7 @@ async function readSkillTool(
   } catch (error) {
     return {
       output: `Could not read skill "${skill.name}": ${
+        /* v8 ignore next -- readSkillBody only rejects with an Error */
         error instanceof Error ? error.message : String(error)
       }`,
       isError: true,

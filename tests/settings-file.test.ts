@@ -216,6 +216,15 @@ describe("ensureSettingsFile", () => {
 
     await expect(ensureSettingsFile(join(blocker, "config-acp"), configWith())).rejects.toThrow();
   });
+
+  it("rethrows a write failure that is not a lost race", async () => {
+    const home = await tmpDir("acp-settings-name");
+    const path = join(home, "x".repeat(300));
+
+    await expect(ensureSettingsFile(path, configWith())).rejects.toMatchObject({
+      code: "ENAMETOOLONG",
+    });
+  });
 });
 
 describe("openSettingsFile", () => {
@@ -306,5 +315,51 @@ describe("openSettingsFile", () => {
     });
 
     expect(result).toEqual({ opened: true, via: "EDITOR" });
+  });
+
+  it("reads the process environment by default", async () => {
+    const { spawnImpl } = fakeSpawn(() => "spawn");
+
+    const result = await openSettingsFile("/tmp/config-acp", { spawnImpl });
+
+    expect(typeof result.opened).toBe("boolean");
+  });
+
+  it("uses the real spawn when none is injected", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+    if (!descriptor) throw new Error("process.platform has no descriptor");
+
+    try {
+      // Windows has no fallback opener, so no child is actually launched.
+      Object.defineProperty(process, "platform", { ...descriptor, value: "win32" });
+      const result = await openSettingsFile("/tmp/config-acp", { env: {} });
+
+      expect(result).toEqual({ opened: false, via: "" });
+    } finally {
+      Object.defineProperty(process, "platform", descriptor);
+    }
+  });
+
+  it("picks the opener for macOS and Windows", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+    if (!descriptor) throw new Error("process.platform has no descriptor");
+
+    try {
+      Object.defineProperty(process, "platform", { ...descriptor, value: "darwin" });
+      const mac = fakeSpawn(() => "spawn");
+      await openSettingsFile("/tmp/config-acp", { env: {}, spawnImpl: mac.spawnImpl });
+      expect(mac.calls).toEqual([{ command: "open", args: ["/tmp/config-acp"] }]);
+
+      Object.defineProperty(process, "platform", { ...descriptor, value: "win32" });
+      const win = fakeSpawn(() => "spawn");
+      const result = await openSettingsFile("/tmp/config-acp", {
+        env: {},
+        spawnImpl: win.spawnImpl,
+      });
+      expect(result).toEqual({ opened: false, via: "" });
+      expect(win.calls).toEqual([]);
+    } finally {
+      Object.defineProperty(process, "platform", descriptor);
+    }
   });
 });

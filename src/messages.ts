@@ -90,8 +90,8 @@ export function promptToModelContent(
     return media.length ? [{ type: "text", text: textOverride }, ...media] : textOverride;
   }
 
-  if (parts.every((part) => part.type === "text")) {
-    return parts.map((part) => (part.type === "text" ? part.text : "")).join("\n\n").trim() || "(empty prompt)";
+  if (parts.every((part): part is { type: "text"; text: string } => part.type === "text")) {
+    return parts.map((part) => part.text).join("\n\n").trim() || "(empty prompt)";
   }
   return parts;
 }

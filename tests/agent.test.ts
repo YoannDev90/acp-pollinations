@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,6 +18,7 @@ import { PollinationsLlm } from "../src/llm.js";
 import { SESSION_RECORD_VERSION } from "../src/sessions/index.js";
 import { createPollinationsAgent, promptToText } from "../src/agent/server.js";
 import type { PollinationsAgentApp } from "../src/agent/server.js";
+import type { OpenSettingsResult } from "../src/settings-file.js";
 import { withInProcessClient } from "./helpers/acp-client.js";
 import type { Harness } from "./helpers/acp-client.js";
 import { startFakeLlmServer } from "./helpers/fake-llm-server.js";
@@ -74,7 +75,10 @@ async function withAgent(
   knobs: {
     client?: ClientKnobs;
     llm?: FakeLlmOptions;
-    agent?: { catalogTtlMs?: number };
+    agent?: {
+      catalogTtlMs?: number;
+      openSettings?: (path: string) => Promise<OpenSettingsResult>;
+    };
     pollinations?: { timeoutMs?: number; baseUrl?: string };
   } = {},
 ): Promise<void> {
@@ -1037,6 +1041,21 @@ describe("session setup validation", () => {
       { settings: { env: { POLLINATIONS_API_KEY: "sk_live" } } },
     );
   });
+
+  it("re-authenticates without replacing an injected client", async () => {
+    await withUnopenedSession(
+      { apiKey: "sk_test" },
+      async ({ cwd, harness }) => {
+        await expect(
+          harness.ctx.request("authenticate", { methodId: "pollinations-api-key" }),
+        ).resolves.toEqual({});
+
+        const opened = await harness.ctx.request("session/new", { cwd, mcpServers: [] });
+        expect(opened.sessionId).toMatch(/^sess_/);
+      },
+      { settings: { env: { POLLINATIONS_API_KEY: "sk_live" } } },
+    );
+  });
 });
 
 describe("model picker", () => {
@@ -1448,6 +1467,37 @@ describe("session restore (load and resume)", () => {
       expect(option?.type).toBe("select");
       expect(option?.currentValue).toBe("test-model");
     });
+  });
+
+  it("replays restored multimodal content as readable text", async () => {
+    await withRestartedAgent(
+      [{ text: "first" }, { text: "seen" }],
+      async ({ sessionId, harness }) => {
+        await harness.ctx.request("session/load", {
+          sessionId,
+          cwd: harness.cwd,
+          mcpServers: [],
+        });
+        // Replay notifications are sent outside the request's response.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+
+        const userChunks = harness.notifications
+          .filter((entry) => entry.method === "session/update")
+          .map((entry) => (entry.params as { update?: { sessionUpdate?: string; content?: { text?: string } } } | undefined)?.update)
+          .filter((update) => update?.sessionUpdate === "user_message_chunk")
+          .map((update) => update?.content?.text ?? "");
+
+        expect(userChunks).toContain("describe\n\n[image]\n\n[audio]");
+        expect(userChunks).toContain("the opening line");
+      },
+      async (harness) => {
+        await harness.prompt([
+          { type: "text", text: "describe" },
+          { type: "image", data: "AAAA", mimeType: "image/png" },
+          { type: "audio", data: "BBBB", mimeType: "audio/wav" },
+        ]);
+      },
+    );
   });
 
   it("puts the earlier conversation back in front of the model", async () => {
@@ -2215,6 +2265,85 @@ describe("slash commands", () => {
     });
   });
 
+  it("rejects an unknown /config argument and reports a missing settings file", async () => {
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      await harness.prompt("/config nope");
+      expect(agentText(harness.updates)).toContain('Unknown argument "nope"');
+
+      const before = agentText(harness.updates).length;
+      await harness.prompt("/config");
+      expect(agentText(harness.updates).slice(before)).toContain(
+        "no settings file",
+      );
+    });
+  });
+
+  it("shows, creates, and opens the settings file", async () => {
+    const state = await createTmpDir("acp-config-command");
+    cleanups.push(state.cleanup);
+    const path = join(state.path, "config-acp");
+    let opens = 0;
+
+    await withAgent(
+      [{ text: "unused" }],
+      { settingsFile: path },
+      async ({ harness }) => {
+        await harness.prompt("/config show");
+        expect(agentText(harness.updates)).toContain(path);
+
+        const afterShow = agentText(harness.updates).length;
+        await harness.prompt("/config");
+        expect(agentText(harness.updates).slice(afterShow)).toContain(`Created ${path}`);
+        expect(agentText(harness.updates).slice(afterShow)).toContain("Opened with test-editor.");
+
+        const afterCreate = agentText(harness.updates).length;
+        await harness.prompt("/config");
+        expect(agentText(harness.updates).slice(afterCreate)).toContain(`Settings file: ${path}`);
+        expect(agentText(harness.updates).slice(afterCreate)).toContain(
+          "No editor could be started",
+        );
+      },
+      {
+        agent: {
+          openSettings: async () => ({
+            opened: opens++ === 0,
+            via: opens === 1 ? "test-editor" : "",
+          }),
+        },
+      },
+    );
+  });
+
+  it("creates and reports the file with the default opener", async () => {
+    const state = await createTmpDir("acp-config-default");
+    cleanups.push(state.cleanup);
+    const path = join(state.path, "config-acp");
+    const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+    if (!descriptor) throw new Error("process.platform has no descriptor");
+    const previousVisual = process.env.VISUAL;
+    const previousEditor = process.env.EDITOR;
+
+    try {
+      // Windows has no fallback opener, so the default opener launches nothing.
+      Object.defineProperty(process, "platform", { ...descriptor, value: "win32" });
+      process.env.VISUAL = "";
+      process.env.EDITOR = "";
+
+      await withAgent([{ text: "unused" }], { settingsFile: path }, async ({ harness }) => {
+        await harness.prompt("/config");
+        const text = agentText(harness.updates);
+        expect(text).toContain(`Created ${path}`);
+        expect(text).toContain("No editor could be started");
+      });
+    } finally {
+      Object.defineProperty(process, "platform", descriptor);
+      if (previousVisual === undefined) delete process.env.VISUAL;
+      else process.env.VISUAL = previousVisual;
+      if (previousEditor === undefined) delete process.env.EDITOR;
+      else process.env.EDITOR = previousEditor;
+    }
+  });
+
   it("shows, switches, and rejects a model through /model", async () => {
     await withAgent([{ text: "unused" }], {}, async ({ harness, server }) => {
       await harness.prompt("/model");
@@ -2528,6 +2657,12 @@ describe("skills", () => {
       expect(filtered).toContain("other");
       expect(filtered).not.toContain("fixture-skill");
 
+      const beforeMiss = agentText(harness.updates).length;
+      await harness.prompt("/skills absent");
+      expect(agentText(harness.updates).slice(beforeMiss)).toContain(
+        'No skill matches "absent"',
+      );
+
       expect(server.requests).toHaveLength(0);
     });
   });
@@ -2620,6 +2755,19 @@ describe("skills", () => {
       expect(sent).toContain("--- skill: fixture-skill");
       expect(sent).toContain("Fixture instructions: answer in French.");
       expect(sent).toContain("User request: answer briefly");
+    });
+  });
+
+  it("reports a skill whose file disappeared after discovery", async () => {
+    const root = await skillRoot({ "fixture-skill": FIXTURE_SKILL });
+
+    await withAgent([{ text: "unused" }], { skillRoots: [root] }, async ({ harness, server }) => {
+      await rm(join(root, "fixture-skill", "SKILL.md"));
+
+      await harness.prompt("/fixture-skill");
+
+      const sent = JSON.stringify(server.requests[0]?.messages ?? []);
+      expect(sent).toContain("The skill file could not be read");
     });
   });
 

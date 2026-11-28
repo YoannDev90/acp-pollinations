@@ -147,21 +147,21 @@ export function parseSkillMetadata(text: string): Record<string, string> {
   let currentKey: string | null = null;
 
   for (let index = 1; index < end; index += 1) {
-    const line = lines[index];
-    if (line === undefined) continue;
+    const line = lines[index]!;
 
     const match = /^([A-Za-z0-9_-]+):[ \t]*(.*)$/.exec(line);
     if (!match) {
       // A plain scalar may continue on the next, more indented line.
       if (currentKey && /^[ \t]+\S/.test(line)) {
-        metadata[currentKey] = `${metadata[currentKey] ?? ""} ${line.trim()}`.trim();
+        // `currentKey` is only kept while its field is already in `metadata`.
+        metadata[currentKey] = `${metadata[currentKey]!} ${line.trim()}`.trim();
       }
       continue;
     }
 
-    const key = match[1];
-    const value = (match[2] ?? "").trim();
-    if (key === undefined) continue;
+    // Both capture groups are mandatory in the pattern above.
+    const key = match[1]!;
+    const value = match[2]!.trim();
 
     // An explicit block indicator owns the indented lines that follow it.
     if (/^[>|][+-]?\d*$/.test(value)) {
@@ -296,7 +296,7 @@ function collectBlock(
   const block: string[] = [];
   let index = start;
   while (index < end) {
-    const line = lines[index] ?? "";
+    const line = lines[index]!;
     if (line.trim() === "") {
       block.push("");
       index += 1;

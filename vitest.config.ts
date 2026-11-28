@@ -18,15 +18,13 @@ export default defineConfig({
       // never reaches this report, so it would always read 0%.
       include: ["src/**"],
       reporter: ["text", "lcov"],
-      // A point under the current numbers (100 / 100 / 100 / 100), so a real
-      // regression fails the run while an unrelated refactor that loses one
-      // branch does not. Raise them alongside the tests that justify the
-      // new floor.
+      // The suite covers every statement, branch, and function; pinning the
+      // thresholds at 100 keeps a new untested path from landing quietly.
       thresholds: {
-        statements: 95,
-        branches: 95,
-        functions: 95,
-        lines: 95,
+        statements: 100,
+        branches: 100,
+        functions: 100,
+        lines: 100,
       },
     },
   },

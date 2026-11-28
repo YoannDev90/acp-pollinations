@@ -197,8 +197,9 @@ function editorCandidates(env: NodeJS.ProcessEnv, path: string): LaunchCandidate
     // The variable may carry flags ("code --wait"), so it splits like a
     // shell line rather than being one executable name.
     const parts = value.split(/\s+/);
-    const command = parts[0];
-    if (command) candidates.push({ command, args: [...parts.slice(1), path], via: variable });
+    // `value` is trimmed and non-empty, so the first part is always present.
+    const command = parts[0]!;
+    candidates.push({ command, args: [...parts.slice(1), path], via: variable });
   }
 
   const opener =

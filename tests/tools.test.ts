@@ -1059,6 +1059,17 @@ describe("executeTool", () => {
       expect(result.output).toContain("A fixture skill.");
     });
 
+    it("falls back to a generated label when a skill has no description", async () => {
+      const { context } = await makeWorkspace({
+        skills: [{ name: "unlabelled", description: "", path: "/nowhere/SKILL.md" }],
+      });
+
+      const result = await executeTool("list_skills", {}, context);
+
+      expectSuccess(result);
+      expect(result.output).toContain("unlabelled\tSkill unlabelled");
+    });
+
     it("says so when the session has none", async () => {
       const { context } = await makeWorkspace();
 
@@ -1122,7 +1133,10 @@ describe("executeTool", () => {
 describe("ask_user", () => {
   type ElicitationCall = { method: string; params: Record<string, unknown> };
 
-  function elicitationClient(response: CreateElicitationResponse): {
+  function elicitationClient(
+    response: CreateElicitationResponse,
+    options: { notifyThrows?: boolean } = {},
+  ): {
     client: AgentContext;
     calls: ElicitationCall[];
   } {
@@ -1134,6 +1148,7 @@ describe("ask_user", () => {
       },
       notify: async (method: string, params: Record<string, unknown>) => {
         calls.push({ method, params });
+        if (options.notifyThrows) throw new Error("client gone");
       },
     } as unknown as AgentContext;
     return { client, calls };
@@ -1186,6 +1201,94 @@ describe("ask_user", () => {
     expect(result.output).toMatch(/declined/);
   });
 
+  it("requires a non-empty message", async () => {
+    const { client } = elicitationClient({ action: "accept" });
+    const { context } = await makeWorkspace({
+      client,
+      clientCapabilities: { elicitation: { form: {} } },
+    });
+
+    await expectFailure(executeTool("ask_user", {}, context), /non-empty `message`/);
+    await expectFailure(executeTool("ask_user", { message: 42 }, context), /non-empty `message`/);
+    await expectFailure(executeTool("ask_user", { message: "   " }, context), /non-empty `message`/);
+  });
+
+  it("reports a cancelled form and an unexpected form response", async () => {
+    const cancelled = elicitationClient({ action: "cancel" });
+    const first = await makeWorkspace({
+      client: cancelled.client,
+      clientCapabilities: { elicitation: { form: {} } },
+    });
+
+    const result = await executeTool("ask_user", { message: "Pick one" }, first.context);
+    expectSuccess(result);
+    expect(result.output).toMatch(/cancelled/);
+
+    const unexpected = elicitationClient({ action: "later" });
+    const second = await makeWorkspace({
+      client: unexpected.client,
+      clientCapabilities: { elicitation: { form: {} } },
+    });
+
+    await expectFailure(
+      executeTool("ask_user", { message: "Pick one" }, second.context),
+      /Unsupported elicitation action: later/,
+    );
+  });
+
+  it("returns an empty object when an accepted form has no content", async () => {
+    const { client } = elicitationClient({ action: "accept" });
+    const { context } = await makeWorkspace({
+      client,
+      clientCapabilities: { elicitation: { form: {} } },
+    });
+
+    const result = await executeTool("ask_user", { message: "Pick one" }, context);
+
+    expectSuccess(result);
+    expect(result.output).toContain("{}");
+  });
+
+  it("uses the default answer schema for an empty field map", async () => {
+    const { client, calls } = elicitationClient({ action: "accept", content: { answer: "yes" } });
+    const { context } = await makeWorkspace({
+      client,
+      clientCapabilities: { elicitation: { form: {} } },
+    });
+
+    const result = await executeTool("ask_user", { message: "Pick one", fields: {} }, context);
+
+    expectSuccess(result);
+    expect(calls[0]?.params.requestedSchema).toMatchObject({
+      type: "object",
+      properties: { answer: { type: "string", title: "Answer" } },
+      required: ["answer"],
+    });
+  });
+
+  it("rejects malformed field maps and URL values", async () => {
+    const { client } = elicitationClient({ action: "accept" });
+    const { context } = await makeWorkspace({
+      client,
+      clientCapabilities: { elicitation: { form: {}, url: {} } },
+    });
+
+    for (const fields of ["nope", [], null]) {
+      await expectFailure(
+        executeTool("ask_user", { message: "Pick", fields }, context),
+        /`fields` must be an object/,
+      );
+    }
+    await expectFailure(
+      executeTool("ask_user", { message: "Pick", fields: { nested: null } }, context),
+      /must be a JSON Schema object/,
+    );
+
+    for (const url of [42, "", "not a url"]) {
+      await expectFailure(executeTool("ask_user", { message: "Open", url }, context), /`url`/);
+    }
+  });
+
   it("completes a URL elicitation after the client accepts it", async () => {
     const { client, calls } = elicitationClient({ action: "accept" });
     const { context } = await makeWorkspace({
@@ -1222,6 +1325,58 @@ describe("ask_user", () => {
       executeTool("ask_user", { message: "Pick one" }, context),
       /does not support form elicitation/,
     );
+  });
+
+  it("reports declined and cancelled URL elicitations", async () => {
+    for (const [action, pattern] of [
+      ["decline", /declined to open the URL/],
+      ["cancel", /cancelled/],
+    ] as const) {
+      const { client } = elicitationClient({ action });
+      const { context } = await makeWorkspace({
+        client,
+        clientCapabilities: { elicitation: { url: {} } },
+      });
+
+      const result = await executeTool(
+        "ask_user",
+        { message: "Authorize", url: "https://example.com" },
+        context,
+      );
+
+      expectSuccess(result);
+      expect(result.output).toMatch(pattern);
+    }
+  });
+
+  it("rejects an unexpected URL elicitation response", async () => {
+    const { client } = elicitationClient({ action: "later" });
+    const { context } = await makeWorkspace({
+      client,
+      clientCapabilities: { elicitation: { url: {} } },
+    });
+
+    await expectFailure(
+      executeTool("ask_user", { message: "Authorize", url: "https://example.com" }, context),
+      /Unsupported elicitation action: later/,
+    );
+  });
+
+  it("still reports consent when the completion notification fails", async () => {
+    const { client } = elicitationClient({ action: "accept" }, { notifyThrows: true });
+    const { context } = await makeWorkspace({
+      client,
+      clientCapabilities: { elicitation: { url: {} } },
+    });
+
+    const result = await executeTool(
+      "ask_user",
+      { message: "Authorize", url: "https://example.com" },
+      context,
+    );
+
+    expectSuccess(result);
+    expect(result.output).toContain("consented");
   });
 
   it("does not downgrade URL mode to a form", async () => {

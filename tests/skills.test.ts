@@ -178,6 +178,18 @@ describe("parseSkillMetadata", () => {
     );
   });
 
+  it("ends a block scalar at the next top-level field", () => {
+    expect(parseSkillMetadata("---\ndescription: |\n  one\nname: kept\n---\n")).toEqual({
+      description: "one",
+      name: "kept",
+    });
+  });
+
+  it("ignores leading blank lines when finding the block indentation", () => {
+    expect(parseSkillMetadata("---\ndescription: |\n\n    one\n---\n").description).toBe("one");
+    expect(parseSkillMetadata("---\ndescription: |\n\n---\n").description).toBe("");
+  });
+
   it("continues a plain scalar on the next indented line", () => {
     expect(parseSkillMetadata("---\ndescription: first\n  continued\n---\n").description).toBe(
       "first continued",

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { rebaseHistory, systemMessage } from "../src/messages.js";
+import type { ContentBlock } from "@agentclientprotocol/sdk";
+
+import {
+  promptToModelContent,
+  promptToText,
+  rebaseHistory,
+  systemMessage,
+} from "../src/messages.js";
 import type { LlmMessage } from "../src/llm.js";
 
 describe("systemMessage", () => {
@@ -19,6 +26,96 @@ describe("systemMessage", () => {
 
   it("leaves the index out when no skill is installed", () => {
     expect(systemMessage("/workspace", []).content).not.toContain("read_skill");
+  });
+});
+
+describe("promptToText", () => {
+  const unsupported = { type: "future", value: 1 } as unknown as ContentBlock;
+
+  it("renders every supported block and labels unknown ones", () => {
+    expect(
+      promptToText([
+        { type: "text", text: "hello" },
+        { type: "resource", resource: { uri: "file:///a.txt", text: "body" } },
+        { type: "resource", resource: { uri: "file:///b.bin", blob: "AA==" } },
+        { type: "resource_link", uri: "file:///c.md", name: "notes" },
+        { type: "image", data: "AAAA", mimeType: "image/png" },
+        { type: "audio", data: "BBBB", mimeType: "audio/wav" },
+        unsupported,
+      ]),
+    ).toBe(
+      [
+        "hello",
+        "--- file:///a.txt ---\nbody",
+        "--- file:///b.bin ---\n(binary resource)",
+        "--- file:///c.md (notes) ---",
+        "[image image/png]",
+        "[audio audio/wav]",
+        "[future content is not supported by this agent]",
+      ].join("\n\n"),
+    );
+  });
+});
+
+describe("promptToModelContent", () => {
+  const unsupported = { type: "future", value: 1 } as unknown as ContentBlock;
+
+  it("maps text, resources, links, and supported media to model parts", () => {
+    expect(
+      promptToModelContent([
+        { type: "text", text: "hello" },
+        { type: "text", text: "" },
+        { type: "resource", resource: { uri: "file:///a.txt", text: "body" } },
+        { type: "resource", resource: { uri: "file:///b.bin", blob: "AA==" } },
+        { type: "resource_link", uri: "file:///c.md", name: "notes" },
+        { type: "image", data: "AAAA", mimeType: "image/png" },
+        { type: "image", data: "AAAA", mimeType: "text/plain" },
+        { type: "audio", data: "BBBB", mimeType: "audio/wav" },
+        { type: "audio", data: "BBBB", mimeType: "audio/x-wav" },
+        { type: "audio", data: "BBBB", mimeType: "audio/wave" },
+        { type: "audio", data: "BBBB", mimeType: "audio/mpeg" },
+        { type: "audio", data: "BBBB", mimeType: "audio/mp3" },
+        { type: "audio", data: "BBBB", mimeType: "audio/ogg" },
+        unsupported,
+      ]),
+    ).toEqual([
+      { type: "text", text: "hello" },
+      { type: "text", text: "--- file:///a.txt ---\nbody" },
+      { type: "text", text: "--- file:///b.bin ---\n(binary resource)" },
+      { type: "text", text: "--- file:///c.md (notes) ---" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+      { type: "text", text: "[image text/plain is not supported]" },
+      { type: "input_audio", input_audio: { data: "BBBB", format: "wav" } },
+      { type: "input_audio", input_audio: { data: "BBBB", format: "wav" } },
+      { type: "input_audio", input_audio: { data: "BBBB", format: "wav" } },
+      { type: "input_audio", input_audio: { data: "BBBB", format: "mp3" } },
+      { type: "input_audio", input_audio: { data: "BBBB", format: "mp3" } },
+      { type: "text", text: "[audio audio/ogg is not supported]" },
+      { type: "text", text: "[future content is not supported by this agent]" },
+    ]);
+  });
+
+  it("keeps a text-only prompt a plain string and labels an empty one", () => {
+    expect(promptToModelContent([{ type: "text", text: "just text" }])).toBe("just text");
+    expect(promptToModelContent([])).toBe("(empty prompt)");
+  });
+
+  it("keeps attached media when a text override replaces the prompt text", () => {
+    expect(
+      promptToModelContent(
+        [
+          { type: "text", text: "original" },
+          { type: "image", data: "AAAA", mimeType: "image/png" },
+        ],
+        "rewritten",
+      ),
+    ).toEqual([
+      { type: "text", text: "rewritten" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+    ]);
+    expect(
+      promptToModelContent([{ type: "text", text: "original" }], "rewritten"),
+    ).toBe("rewritten");
   });
 });
 

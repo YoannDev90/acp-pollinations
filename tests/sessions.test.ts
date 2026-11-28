@@ -142,6 +142,9 @@ describe("createSessionStore", () => {
     // Multimodal content must be a non-empty list of known, well-formed parts.
     await write("sess_empty_parts", { history: [{ role: "user", content: [] }] });
     await write("sess_part_scalar", { history: [{ role: "user", content: ["text"] }] });
+    await write("sess_part_bad_text", {
+      history: [{ role: "user", content: [{ type: "text", text: 42 }] }],
+    });
     await write("sess_part_unknown", {
       history: [{ role: "user", content: [{ type: "video", url: "x" }] }],
     });

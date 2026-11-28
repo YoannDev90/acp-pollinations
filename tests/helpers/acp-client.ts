@@ -44,6 +44,8 @@ export type Harness = {
   permissionRequests: RequestPermissionRequest[];
   /** Every `session/update` streamed so far, in order. */
   updates: SessionUpdate[];
+  /** Every notification the agent sent, including replays for loaded sessions. */
+  notifications: Array<{ method: string; params?: unknown }>;
   /** Commands run in a client-side terminal, in order. */
   terminalCommands: string[];
   /** Files returned by `fs/read_text_file` regardless of disk state. */
@@ -225,6 +227,7 @@ function buildClientApp(options: BaseOptions): ClientAppWithHarness {
     elicitationRequests: [],
     elicitationCompletions: [],
     updates: [],
+    notifications: [],
     terminalCommands: [],
     virtualFiles: new Map(),
     capabilities: options.capabilities,
@@ -314,11 +317,11 @@ function buildClientApp(options: BaseOptions): ClientAppWithHarness {
       terminals.delete(params.terminalId);
       return {};
     })
-    .onNotification("*", ({ method }) => {
-      // Nothing to do: this exists so updates for a session the harness did not
-      // open itself — a reloaded one — are consumed instead of blocking the
-      // agent on a notification nobody reads.
-      void method;
+    .onNotification("*", (notification) => {
+      // Keep the events: updates for a session the harness did not open itself
+      // — a reloaded one — are not drained by `prompt()`, so a replay test has
+      // no other way to observe them.
+      harness.notifications.push(notification);
     });
 
   return { harness, app };

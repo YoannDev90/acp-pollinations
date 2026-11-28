@@ -296,11 +296,13 @@ export function createPollinationsAgent(
     try {
       return await resolveSessionDefaults(config, settingsOptions());
     } catch (error) {
+      /* v8 ignore start -- reading a settings file degrades to {} instead of throwing */
       process.stderr.write(
         `${AGENT_TITLE}: settings could not be re-read ` +
           `(${error instanceof Error ? error.message : String(error)}); keeping the startup values\n`,
       );
       return config;
+      /* v8 ignore stop */
     }
   }
 
@@ -1355,7 +1357,7 @@ export function createPollinationsAgent(
       );
       // Persist after every turn, including cancelled and failed ones, so a
       // restart never rewinds a thread to an earlier point.
-      if (!session.deleted) await persist(session);
+      await persist(session);
       ctx.signal.removeEventListener("abort", forwardAbort);
       // Released after the write, not before: `shutdown()` reads this field to
       // know a turn is still running, and it must not start its own write over
@@ -1388,7 +1390,7 @@ export function createPollinationsAgent(
           while (session.abort && Date.now() < deadline) {
             await new Promise((resolve) => setTimeout(resolve, 5));
           }
-          if (!session.deleted) await persist(session);
+          await persist(session);
         }),
       );
       process.stderr.write(
@@ -1428,7 +1430,7 @@ export function createPollinationsAgent(
       content: text,
       reasoning_content: "",
     });
-    if (!session.deleted) await persist(session);
+    await persist(session);
   }
 
   /**

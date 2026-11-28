@@ -61,4 +61,37 @@ describe("summarizeTranscript", () => {
 
     expect(summary).toBe("kept");
   });
+
+  it("replaces attachments with placeholders before summarizing", async () => {
+    let sent: LlmMessage[] = [];
+    const llm = {
+      chat: async function* (request: { messages: LlmMessage[] }) {
+        sent = request.messages;
+        yield { text: "summary" };
+        return 0;
+      },
+    } as unknown as PollinationsLlm;
+
+    await summarizeTranscript({
+      history: [
+        { role: "user", content: "plain context" },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "look at these" },
+            { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+            { type: "input_audio", input_audio: { data: "BBBB", format: "wav" } },
+          ],
+        },
+      ],
+      model: "test-model",
+      llm,
+      signal: new AbortController().signal,
+    });
+
+    expect(sent[0]?.content).toBe("plain context");
+    expect(sent[1]?.content).toBe(
+      "look at these\n\n[image_url omitted]\n\n[input_audio omitted]",
+    );
+  });
 });

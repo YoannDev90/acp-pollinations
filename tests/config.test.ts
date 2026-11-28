@@ -154,6 +154,10 @@ describe("resolveEnvConfig", () => {
   it("keeps zero turn requests as the unlimited setting", () => {
     expect(resolveEnvConfig({ ACP_MAX_TURN_REQUESTS: "0" }, "sk").maxTurnRequests).toBe(0);
     expect(resolveEnvConfig({}, "sk").maxTurnRequests).toBe(DEFAULT_MAX_TURN_REQUESTS);
+    // Negative values are not a valid ceiling and fall back to the default.
+    expect(resolveEnvConfig({ ACP_MAX_TURN_REQUESTS: "-1" }, "sk").maxTurnRequests).toBe(
+      DEFAULT_MAX_TURN_REQUESTS,
+    );
     expect(DEFAULT_MAX_TURN_REQUESTS).toBe(0);
   });
 
@@ -283,6 +287,19 @@ describe("resolveConfig", () => {
 
     expect(typeof config.apiKey).toBe("string");
     expect(config.baseUrl).toBeTruthy();
+  });
+
+  it("resolves explicitly disabled and configured skill roots", async () => {
+    const home = await homeWith({});
+
+    expect(
+      (await resolveConfig({ env: { POLLINATIONS_HOME: home, ACP_SKILL_ROOTS: "" } }))
+        .skillRoots,
+    ).toEqual([]);
+    expect(
+      (await resolveConfig({ env: { POLLINATIONS_HOME: home, ACP_SKILL_ROOTS: "/a/skills" } }))
+        .skillRoots,
+    ).toEqual(["/a/skills"]);
   });
 });
 
@@ -474,6 +491,27 @@ describe("describeSettings", () => {
     expect(rows.find((row) => row.startsWith("mcp_servers"))).toContain("1 configured  [file]");
     expect(rows.find((row) => row.startsWith("permission_mode"))).toContain(
       "allow  [file]",
+    );
+  });
+
+  it("uses the process environment when no environment is injected", async () => {
+    const home = await homeWith({});
+
+    const rows = await describeSettings({ settingsFile: join(home, "config-acp") });
+
+    expect(rows.some((row) => row.startsWith("model"))).toBe(true);
+  });
+
+  it("prints explicitly configured skill roots", async () => {
+    const home = await homeWith({});
+
+    const rows = await describeSettings({
+      env: { POLLINATIONS_HOME: home, ACP_SKILL_ROOTS: "/a/skills" },
+      settingsFile: join(home, "config-acp"),
+    });
+
+    expect(rows.find((row) => row.startsWith("skill_roots"))).toContain(
+      "/a/skills  [env: ACP_SKILL_ROOTS]",
     );
   });
 });
