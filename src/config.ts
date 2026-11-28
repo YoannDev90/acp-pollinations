@@ -15,8 +15,8 @@ export const DEFAULT_BASE_URL = "https://gen.pollinations.ai";
 /** Default coding model. Open to everyone, metered in pollen; supports tools. */
 export const DEFAULT_MODEL = "z-ai/glm-5.3-flash";
 
-/** Default ceiling on model requests inside a single prompt turn. */
-export const DEFAULT_MAX_TURN_REQUESTS = 24;
+/** Default ceiling on model requests inside a single prompt turn; `0` is unlimited. */
+export const DEFAULT_MAX_TURN_REQUESTS = 0;
 
 /**
  * Prompt tokens at or above which a session's transcript is summarised and
@@ -55,7 +55,8 @@ export type AgentConfig = {
   sessionsDir?: string;
   /**
    * Prompt tokens at or above which the transcript is summarised and replaced.
-   * `0` disables compaction entirely.
+   * `0` selects auto (85% of the model's context window); a negative value
+   * disables compaction.
    */
   compactionThresholdTokens: number;
   /**
@@ -340,15 +341,15 @@ export function resolveEnvConfig(
     baseUrl: stripTrailingSlashes(baseUrl),
     model,
     maxTurnRequests:
-      Number.isFinite(maxTurnRequests) && maxTurnRequests > 0
+      Number.isFinite(maxTurnRequests) && maxTurnRequests >= 0
         ? maxTurnRequests
         : DEFAULT_MAX_TURN_REQUESTS,
     sessionsDir: join(home, "sessions"),
-    // A negative value is read as "off", which is what a CI run may want.
-    compactionThresholdTokens:
-      Number.isFinite(compactionTokens) && compactionTokens >= -1
-        ? compactionTokens
-        : DEFAULT_COMPACTION_THRESHOLD_TOKENS,
+    // Any finite value is honoured: `0` means auto, and any negative value
+    // disables compaction. Only an unparseable value falls back to the default.
+    compactionThresholdTokens: Number.isFinite(compactionTokens)
+      ? compactionTokens
+      : DEFAULT_COMPACTION_THRESHOLD_TOKENS,
     permissionMode,
     defaultMode,
     defaultReasoning,

@@ -302,6 +302,25 @@ describe("executeTool", () => {
       expect(result.diff).toEqual({ path: file, oldText: "alpha beta\n", newText: "omega beta\n" });
     });
 
+    it("inserts replacement text literally, without $-pattern expansion", async () => {
+      const { path, context } = await makeWorkspace();
+      const file = join(path, "dollar.txt");
+      await writeFile(file, "const value = OLD;\n");
+
+      // `String.replace(search, replacement)` treats `$&`, `$1`, `$'` and `$$`
+      // as replacement patterns. An edit that introduces a template literal or
+      // a shell variable must land verbatim.
+      const inserted = "`a$&b$1c$$d`";
+      const result = await executeTool(
+        "edit_file",
+        { path: file, old_text: "OLD", new_text: inserted },
+        context,
+      );
+
+      expectSuccess(result);
+      expect(await readFile(file, "utf8")).toBe(`const value = ${inserted};\n`);
+    });
+
     it("errors when old_text matches more than once", async () => {
       const { path, context } = await makeWorkspace();
       const file = join(path, "d.txt");

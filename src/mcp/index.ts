@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 
 import type { ToolKind } from "@agentclientprotocol/sdk";
 import type { LlmToolDefinition } from "../llm.js";
-import type { ToolExecutionResult } from "../tools/index.js";
+import { TOOL_DEFINITIONS, type ToolExecutionResult } from "../tools/index.js";
 
 const MAX_MCP_OUTPUT_CHARS = 20_000;
 
@@ -853,15 +853,9 @@ export function mergeMcpBindings(connections: McpConnection[]): {
 } {
   const bindings = new Map<string, McpToolBinding>();
   const definitions: LlmToolDefinition[] = [];
-  const used = new Set<string>([
-    "read_file",
-    "write_file",
-    "edit_file",
-    "list_dir",
-    "glob",
-    "grep",
-    "bash",
-  ]);
+  // Derived from the tool table rather than re-listed, so a built-in added
+  // later cannot be shadowed by an MCP server of the same name.
+  const used = new Set<string>(Object.keys(TOOL_DEFINITIONS));
 
   for (const connection of connections) {
     // Build a lookup from original tool name to its definition.

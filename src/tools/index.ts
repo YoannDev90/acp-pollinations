@@ -578,7 +578,12 @@ async function editFileTool(
     );
   }
 
-  const updated = replaceAll ? current.split(oldText).join(newText) : current.replace(oldText, newText);
+  // A replacement function, not a replacement string: the latter expands
+  // `$&`, `$1`, `$'` and `$$`, so editing in a template literal or a shell
+  // snippet would silently rewrite the text the model asked to insert.
+  const updated = replaceAll
+    ? current.split(oldText).join(newText)
+    : current.replace(oldText, () => newText);
 
   if (ctx.clientCapabilities?.fs?.writeTextFile) {
     await ctx.client.request(methods.client.fs.writeTextFile, {

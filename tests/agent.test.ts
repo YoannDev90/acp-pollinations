@@ -612,6 +612,20 @@ describe("createPollinationsAgent", () => {
     });
   });
 
+  it("runs past the old 24-request cap when maxTurnRequests is unlimited", async () => {
+    // 25 tool rounds is more than the previous hardcoded ceiling of 24, so
+    // reaching a text answer proves `0` is honoured as unlimited.
+    const looping = Array.from({ length: 25 }, () => ({
+      toolCalls: [{ name: "list_dir", arguments: "{}" }],
+    }));
+
+    await withAgent([...looping, { text: "done" }], { maxTurnRequests: 0 }, async ({ harness }) => {
+      const response = await harness.prompt("loop past the old ceiling");
+
+      expect(response.stopReason).toBe("end_turn");
+    });
+  });
+
   it("cancels an in-flight turn", async () => {
     await withAgent([{ text: "x".repeat(500), stallMs: 40 }], {}, async ({ harness }) => {
       const pending = harness.prompt("long turn");
@@ -792,6 +806,48 @@ describe("createPollinationsAgent", () => {
         expect(await readFile(join(cwd, "one.txt"), "utf8")).toBe("1");
         // The second call never got its turn.
         await expect(readFile(join(cwd, "two.txt"), "utf8")).rejects.toThrow();
+      },
+    );
+  });
+
+  it("answers every tool call a cancelled round never ran", async () => {
+    await withAgent(
+      [
+        {
+          toolCalls: [
+            { name: "write_file", arguments: JSON.stringify({ path: "one.txt", content: "1" }) },
+            { name: "write_file", arguments: JSON.stringify({ path: "two.txt", content: "2" }) },
+          ],
+        },
+        { text: "done" },
+      ],
+      {},
+      async ({ harness, server }) => {
+        harness.answerPermission = async () => {
+          await harness.ctx.notify("session/cancel", { sessionId: harness.session.sessionId });
+          return "allow-once";
+        };
+
+        const response = await harness.prompt("write both");
+        expect(response.stopReason).toBe("cancelled");
+
+        // The next prompt sends the persisted history. Every tool_call the
+        // assistant declared must have a matching tool result, or a strict
+        // OpenAI-compatible endpoint rejects the request.
+        harness.answerPermission = undefined;
+        await harness.prompt("continue");
+
+        const messages = server.requests[1]?.messages ?? [];
+        const assistant = messages.find((message) => Array.isArray(message.tool_calls));
+        const requested = ((assistant?.tool_calls ?? []) as Array<{ id: string }>)
+          .map((call) => call.id)
+          .sort();
+        const answered = messages
+          .filter((message) => message.role === "tool")
+          .map((message) => String(message.tool_call_id))
+          .sort();
+
+        expect(answered).toEqual(requested);
       },
     );
   });
@@ -1725,6 +1781,30 @@ describe("session listing and deletion", () => {
       const listed = await harness.ctx.request("session/list", {});
       expect(listed.sessions).toHaveLength(0);
     });
+  });
+
+  it("does not let an in-flight turn resurrect a deleted session", async () => {
+    const state = await createTmpDir("acp-delete-live");
+    cleanups.push(state.cleanup);
+
+    await withAgent(
+      [{ text: "slow answer", stallMs: 1_500 }],
+      { sessionsDir: state.path },
+      async ({ harness, server }) => {
+        const id = harness.session.sessionId;
+        expect(await readdir(state.path)).toContain(`${id}.json`);
+
+        const pending = harness.prompt("long turn");
+        await harness.waitFor(() => server.callCount > 0);
+
+        await harness.ctx.request("session/delete", { sessionId: id });
+        await pending.catch(() => undefined);
+
+        // The aborted turn persists in its `finally`; a tombstone is what
+        // keeps that write from recreating the record the client just removed.
+        expect(await readdir(state.path)).not.toContain(`${id}.json`);
+      },
+    );
   });
 
   it("closes its MCP connections when the prompt deletes the session", async () => {

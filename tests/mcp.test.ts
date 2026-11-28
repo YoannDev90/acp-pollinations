@@ -1054,6 +1054,14 @@ describe("mergeMcpBindings", () => {
     expect(await merged.bindings.get("srv__bash")?.call({})).toEqual({ output: "called bash" });
   });
 
+  it("renames the skill built-ins too, so they cannot be shadowed", () => {
+    const merged = mergeMcpBindings([
+      connectionWith("srv", [{ name: "read_skill" }, { name: "list_skills" }]),
+    ]);
+
+    expect([...merged.bindings.keys()]).toEqual(["srv__read_skill", "srv__list_skills"]);
+  });
+
   it("renames a tool repeated by a second server", () => {
     const merged = mergeMcpBindings([
       connectionWith("one", [{ name: "search" }]),

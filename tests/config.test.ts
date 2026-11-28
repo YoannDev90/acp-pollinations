@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import {
   DEFAULT_BASE_URL,
+  DEFAULT_MAX_TURN_REQUESTS,
   DEFAULT_MODEL,
   describeSettings,
   resolveApiKey,
@@ -138,13 +139,22 @@ describe("resolveEnvConfig", () => {
     expect(config.permissionMode).toBe("ask");
   });
 
-  it("treats a negative compaction threshold as disabled", () => {
+  it("treats any negative compaction threshold as disabled", () => {
     expect(resolveEnvConfig({ ACP_COMPACTION_THRESHOLD_TOKENS: "-1" }, "sk").compactionThresholdTokens).toBe(
       -1,
+    );
+    expect(resolveEnvConfig({ ACP_COMPACTION_THRESHOLD_TOKENS: "-2" }, "sk").compactionThresholdTokens).toBe(
+      -2,
     );
     expect(resolveEnvConfig({ ACP_COMPACTION_THRESHOLD_TOKENS: "junk" }, "sk").compactionThresholdTokens).toBe(
       0,
     );
+  });
+
+  it("keeps zero turn requests as the unlimited setting", () => {
+    expect(resolveEnvConfig({ ACP_MAX_TURN_REQUESTS: "0" }, "sk").maxTurnRequests).toBe(0);
+    expect(resolveEnvConfig({}, "sk").maxTurnRequests).toBe(DEFAULT_MAX_TURN_REQUESTS);
+    expect(DEFAULT_MAX_TURN_REQUESTS).toBe(0);
   });
 
   it("reads snake_case settings from the config file", () => {
@@ -182,7 +192,7 @@ describe("resolveEnvConfig", () => {
       compaction_threshold_tokens: ["nope"],
     });
 
-    expect(config.maxTurnRequests).toBe(24);
+    expect(config.maxTurnRequests).toBe(0);
     expect(config.compactionThresholdTokens).toBe(0);
   });
 

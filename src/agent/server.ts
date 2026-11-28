@@ -1006,6 +1006,15 @@ export function createPollinationsAgent(
     const { sessionId } = ctx.params;
     process.stderr.write(`${AGENT_TITLE}: session/delete id=${sessionId}\n`);
     const live = sessions.get(sessionId);
+
+    // Tombstone and abort before removing. The turn's `finally` persists, and
+    // a concurrent write would otherwise recreate the record just deleted.
+    if (live) {
+      live.deleted = true;
+      live.abort?.abort();
+      for (const connection of live.mcpConnections) connection.close();
+    }
+
     // Deleting a session this agent never created succeeds silently. A client
     // clearing its own bookkeeping cannot know whether the agent still holds
     // the thread — a restart forgets every session this process had — so
@@ -1014,9 +1023,6 @@ export function createPollinationsAgent(
     // the answer only changes the response if we chose to use it.
     await store.remove(sessionId);
 
-    // Aborting first means a turn cannot write the session back after deletion.
-    live?.abort?.abort();
-    for (const connection of live?.mcpConnections ?? []) connection.close();
     sessions.delete(sessionId);
     return {};
   });
@@ -1206,7 +1212,13 @@ export function createPollinationsAgent(
 
       let stopReason: PromptResponse["stopReason"] = "max_turn_requests";
 
-      for (let request = 0; request < config.maxTurnRequests; request += 1) {
+      // `maxTurnRequests === 0` is the documented "unlimited" setting: the
+      // loop keeps going until the model answers or the client cancels.
+      for (
+        let request = 0;
+        config.maxTurnRequests === 0 || request < config.maxTurnRequests;
+        request += 1
+      ) {
         if (abort.signal.aborted) return { stopReason: "cancelled" };
 
         const outcome = await runModelRequest(session, notify, abort.signal);
@@ -1360,6 +1372,10 @@ export function createPollinationsAgent(
    * failing a live turn because a cache write did not land is worse.
    */
   async function persist(session: SessionState): Promise<void> {
+    // A deleted session carries a tombstone. A turn that lost the race with
+    // `session/delete` must not write the record back.
+    if (session.deleted) return;
+
     const record: PersistedSession = {
       id: session.id,
       cwd: session.cwd,
@@ -1422,7 +1438,7 @@ export function createPollinationsAgent(
 
     process.stderr.write(
       `${AGENT_TITLE}: compacting session=${session.id} lastPromptTokens=${session.lastPromptTokens} ` +
-        `threshold=${config.compactionThresholdTokens}\n`,
+        `threshold=${threshold}\n`,
     );
 
     // The spec forbids these updates unless the client asked for them.
@@ -1660,8 +1676,11 @@ export function createPollinationsAgent(
     capabilities: ClientCapabilities | null,
     client: AgentContext,
   ): Promise<"ok" | "cancelled"> {
-    for (const { call } of calls) {
-      if (signal.aborted) return "cancelled";
+    for (const [position, { call }] of calls.entries()) {
+      if (signal.aborted) {
+        recordCancelledToolResults(session, calls.slice(position));
+        return "cancelled";
+      }
 
       const definition = TOOL_DEFINITIONS[call.function.name as ToolName];
       const mcpBinding = session.mcpTools.get(call.function.name);
@@ -1718,6 +1737,7 @@ export function createPollinationsAgent(
             toolCallId: call.id,
             status: "failed",
           });
+          recordCancelledToolResults(session, calls.slice(position));
           return "cancelled";
         }
 
@@ -1858,6 +1878,26 @@ function matchSlashCommand(
 function nextMessageId(session: SessionState): string {
   session.messageCounter += 1;
   return `msg_${session.id}_${session.messageCounter}`;
+}
+
+/**
+ * Answers tool calls a cancelled turn never ran.
+ *
+ * The assistant message that requested them is already in the transcript, and
+ * an OpenAI-style transcript needs one `tool` message per `tool_call_id`.
+ * Leaving a call unanswered would make the next prompt's history invalid.
+ */
+function recordCancelledToolResults(
+  session: SessionState,
+  calls: Array<{ call: LlmToolCall }>,
+): void {
+  for (const { call } of calls) {
+    session.history.push({
+      role: "tool",
+      tool_call_id: call.id,
+      content: "Cancelled before execution.",
+    });
+  }
 }
 
 function toToolCallContent(result: ToolExecutionResult): ToolCallContent[] {
