@@ -815,6 +815,7 @@ export function createPollinationsAgent(
     session.reasoningLevel = stored.reasoningLevel ?? "medium";
     session.mode = stored.mode ?? "build";
     session.allowedTools = new Set(stored.allowedTools as ToolName[]);
+    session.deniedTools = new Set(stored.deniedTools as ToolName[]);
     session.messageCounter = stored.messageCounter;
     session.lastPromptTokens = stored.lastPromptTokens;
     sessions.set(sessionId, session);
@@ -929,6 +930,7 @@ export function createPollinationsAgent(
     session.reasoningLevel = stored.reasoningLevel ?? "medium";
     session.mode = stored.mode ?? "build";
     session.allowedTools = new Set(stored.allowedTools as ToolName[]);
+    session.deniedTools = new Set(stored.deniedTools as ToolName[]);
     session.messageCounter = stored.messageCounter;
     session.lastPromptTokens = stored.lastPromptTokens;
     sessions.set(sessionId, session);
@@ -1385,6 +1387,7 @@ export function createPollinationsAgent(
       reasoningLevel: session.reasoningLevel,
       mode: session.mode,
       allowedTools: [...session.allowedTools],
+      deniedTools: [...session.deniedTools],
       messageCounter: session.messageCounter,
       lastPromptTokens: session.lastPromptTokens,
       history: session.history,
@@ -1803,6 +1806,7 @@ export function createPollinationsAgent(
   }): Promise<boolean> {
     const { session, name } = params;
     if (config.permissionMode === "allow") return true;
+    if (session.deniedTools.has(name as ToolName)) return false;
     if (session.allowedTools.has(name as ToolName)) return true;
 
     try {
@@ -1826,16 +1830,28 @@ export function createPollinationsAgent(
               kind: "allow_always",
             },
             { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+            {
+              optionId: "reject-always",
+              name: `Reject ${name} for this session`,
+              kind: "reject_always",
+            },
           ],
         },
       );
 
       if (response.outcome.outcome !== "selected") return false;
       const optionId = response.outcome.optionId;
-      const kind = ["allow-once", "allow-always"].includes(optionId);
-      if (optionId === "allow-always")
+      if (optionId === "allow-always") {
         session.allowedTools.add(name as ToolName);
-      return kind;
+        session.deniedTools.delete(name as ToolName);
+        return true;
+      }
+      if (optionId === "reject-always") {
+        session.deniedTools.add(name as ToolName);
+        session.allowedTools.delete(name as ToolName);
+        return false;
+      }
+      return ["allow-once", "allow-always"].includes(optionId);
     } catch {
       // A client that does not implement the method cannot grant permission.
       return false;

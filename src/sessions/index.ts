@@ -29,6 +29,8 @@ export type PersistedSession = {
   /** Current session mode (build/plan/ask). */
   mode?: string;
   allowedTools: string[];
+  /** Tools rejected for the rest of the session; see ACP `reject_always`. */
+  deniedTools: string[];
   messageCounter: number;
   /**
    * Prompt tokens of the session's last model request.
@@ -314,6 +316,7 @@ function parseRecord(raw: string): PersistedSession | null {
         : undefined,
     mode: typeof record.mode === "string" && record.mode.length > 0 ? record.mode : undefined,
     allowedTools: parseStringArray(record.allowedTools) ?? [],
+    deniedTools: parseStringArray(record.deniedTools) ?? [],
     messageCounter:
       typeof record.messageCounter === "number" && Number.isFinite(record.messageCounter)
         ? Math.max(0, Math.trunc(record.messageCounter))

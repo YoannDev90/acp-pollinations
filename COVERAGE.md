@@ -77,7 +77,7 @@ All built-in tools are confined to the session workspace root set (symlinks reso
 | Feature | Status | Notes |
 |---|---|---|
 | `session/request_permission` | ✅ | |
-| `allow_once` / `allow_always` / `reject_once` | ✅ | `allow_always` remembered per session |
+| `allow_once` / `allow_always` / `reject_once` / `reject_always` | ✅ | remembered per session |
 | `ask` / `allow` permission modes | ✅ | via `ACP_PERMISSION_MODE` |
 
 ## MCP

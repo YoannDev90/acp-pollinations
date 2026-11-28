@@ -31,6 +31,7 @@ function record(overrides: Partial<PersistedSession> = {}): PersistedSession {
     roots: ["/workspace"],
     model: "test-model",
     allowedTools: [],
+    deniedTools: [],
     messageCounter: 2,
     lastPromptTokens: 12_345,
     history: [

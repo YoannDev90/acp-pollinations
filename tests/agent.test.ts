@@ -417,6 +417,36 @@ describe("createPollinationsAgent", () => {
     );
   });
 
+  it("remembers reject_always and stops asking", async () => {
+    await withAgent(
+      [
+        {
+          toolCalls: [
+            { name: "write_file", arguments: JSON.stringify({ path: "once.txt", content: "1" }) },
+            { name: "write_file", arguments: JSON.stringify({ path: "twice.txt", content: "2" }) },
+          ],
+        },
+        { text: "understood" },
+      ],
+      {},
+      async ({ cwd, harness }) => {
+        harness.answerPermission = () => "reject-always";
+
+        const response = await harness.prompt("write both");
+
+        expect(response.stopReason).toBe("end_turn");
+        // The first call asked and was rejected for the session; the second
+        // call must not prompt again.
+        expect(harness.permissionRequests).toHaveLength(1);
+        expect(
+          harness.permissionRequests[0]?.options.some((option) => option.kind === "reject_always"),
+        ).toBe(true);
+        await expect(readFile(join(cwd, "once.txt"), "utf8")).rejects.toThrow();
+        await expect(readFile(join(cwd, "twice.txt"), "utf8")).rejects.toThrow();
+      },
+    );
+  });
+
   it("treats a cancelled permission prompt as a refusal", async () => {
     await withAgent(
       [

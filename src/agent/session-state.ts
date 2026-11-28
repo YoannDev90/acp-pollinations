@@ -14,6 +14,8 @@ export type SessionState = {
   mode: string;
   deleted?: boolean;
   allowedTools: Set<ToolName>;
+  /** Tools the user rejected for the rest of the session; see `reject_always`. */
+  deniedTools: Set<ToolName>;
   abort: AbortController | null;
   messageCounter: number;
   lastPromptTokens: number;
@@ -48,6 +50,7 @@ export function createSessionState(params: {
     mode: params.mode ?? "build",
     deleted: false,
     allowedTools: new Set(),
+    deniedTools: new Set(),
     abort: null,
     messageCounter: 0,
     lastPromptTokens: 0,
