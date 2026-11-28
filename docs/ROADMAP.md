@@ -2,6 +2,18 @@
 
 ## Priority candidates
 
+### ACP protocol follow-ups
+
+- Advertise `sessionCapabilities.additionalDirectories`: session setup already
+  accepts the field, but conforming clients will not send it until the
+  capability is declared.
+- Support boolean session config options when the client advertises
+  `session.configOptions.boolean`.
+- Replay image and audio blocks on `session/load` instead of reducing them to
+  text placeholders.
+- Offer a terminal authentication method when the client advertises
+  `auth.terminal`.
+
 ### Multimodal prompt follow-ups
 
 Inline image and audio prompt blocks are supported, including persistence and
@@ -28,10 +40,8 @@ Expose safe, read-oriented Git capabilities before adding mutating operations.
 
 ## Agent safety and reliability
 
-- Add command allowlists, timeouts, output limits, and optional resource
-  limits for shell execution.
-- Add retries with backoff for Pollinations rate limits, transient server
-  errors, and interrupted streams.
+- Add command allowlists and CPU/memory limits for shell execution. Timeouts
+  and output caps already exist.
 - Add configurable model fallback when a provider or model is unavailable.
 - Add per-session token, request, time, and cost budgets.
 - Add health reporting for Pollinations and connected MCP servers.
@@ -41,8 +51,8 @@ Expose safe, read-oriented Git capabilities before adding mutating operations.
 
 ## MCP and skills
 
-- Persist MCP server definitions in the settings file.
-- Add `/mcp`, `/mcp-add`, and `/mcp-remove` commands.
+- Add `/mcp`, `/mcp-add`, and `/mcp-remove` commands. Server definitions are
+  already persisted in the settings file.
 - Reconnect failed MCP servers and expose their health state.
 - Support enabling and disabling skills per session.
 - Detect skill changes without restarting the agent.
@@ -55,9 +65,9 @@ Expose safe, read-oriented Git capabilities before adding mutating operations.
 
 - Add session search, tags, favorites, rename, and export/import.
 - Add `/retry`, `/undo`, `/rename`, `/export`, and `/health` commands.
-- Add richer elicitation for structured questions from the model.
 - Add configurable session retention and cleanup.
-- Improve ACP conformance and interoperability testing across clients.
+- Add interoperability tests against real ACP clients; the TCK already runs in
+  CI.
 - Add a diagnostic command or report showing effective configuration, client
   capabilities, model, MCP servers, and active skills.
 
