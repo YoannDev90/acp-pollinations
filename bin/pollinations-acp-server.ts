@@ -9,8 +9,15 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { resolveConfig } from "../src/config.js";
+import { runTerminalLogin } from "../src/login.js";
 import { installFileLogger } from "../src/logger.js";
 import { AGENT_TITLE, AGENT_VERSION, createPollinationsAgent } from "../src/agent/server.js";
+
+// ACP terminal authentication relaunches this program with `--login`. Keep the
+// flow ahead of config resolution: logging in is what makes a key exist.
+if (process.argv.includes("--login")) {
+  process.exit(await runTerminalLogin({ command: "polli", args: ["auth", "login"] }));
+}
 
 const config = await resolveConfig();
 

@@ -11,8 +11,9 @@ Legend: ✅ implemented, ❌ not implemented (optional in most cases).
 | `initialize` / version negotiation | ✅ | `PROTOCOL_VERSION`, capability exchange |
 | `authenticate` | ✅ | reloads the key from the machine; no secret crosses ACP |
 | `logout` | ✅ | blocks new sessions until `authenticate` |
+| Terminal auth method | ✅ | offered only to clients advertising `auth.terminal` |
 | `session/new` | ✅ | `cwd`, `additionalDirectories`, `mcpServers` |
-| `session/load` | ✅ | restores history and replays it |
+| `session/load` | ✅ | restores history and replays text, image, and audio blocks |
 | `session/resume` | ✅ | restores context without replay |
 | `session/list` | ✅ | paged, filterable by `cwd` |
 | `session/delete` | ✅ | aborts the turn and removes the file |
@@ -26,9 +27,10 @@ Legend: ✅ implemented, ❌ not implemented (optional in most cases).
 | Feature | Status | Notes |
 |---|---|---|
 | `session/set_mode` | ✅ | Build / Plan / Ask; Plan disables mutations |
-| `session/set_config_option` | ✅ | model + reasoning |
+| `session/set_config_option` | ✅ | model, reasoning, auto-compaction |
 | Model picker (`configOptions`) | ✅ | grouped by origin and billing tier |
 | Reasoning selector | ✅ | `thought_level` category |
+| Auto-compaction toggle | ✅ | `boolean`; only when the client advertises support |
 | `config_option_update` notification | ✅ | sent on every change |
 | `available_commands_update` | ✅ | advertises `/help` |
 | `session_info_update` | ✅ | auto title from first prompt |
@@ -75,7 +77,9 @@ File and shell tools are confined to the session workspace root set (symlinks re
 | `fs.readTextFile` / `writeTextFile` | ✅ | falls back to local disk |
 | `terminal/*` | ✅ | falls back to local spawn |
 | `session.compaction` | ✅ | gates compaction lifecycle updates |
+| `session.configOptions.boolean` | ✅ | gates the auto-compaction toggle |
 | `session.notices` | ✅ | gates notice updates |
+| `auth.terminal` | ✅ | gates the terminal authentication method |
 | `elicitation.form` / `elicitation.url` | ✅ | `ask_user`; no mode downgrade |
 
 ## Permissions
@@ -104,8 +108,8 @@ File and shell tools are confined to the session workspace root set (symlinks re
 | Context usage + cost reporting | ✅ | `usage_update` |
 | Slash commands | ✅ | `/help` handled locally and advertised |
 | Elicitation | ✅ | `ask_user` tool; form and URL modes |
-| Authentication methods | ✅ | one `pollinations-api-key` method; key stays local |
-| Additional workspace roots | ✅ | |
+| Authentication methods | ✅ | `pollinations-api-key`, plus terminal login on request; key stays local |
+| Additional workspace roots | ✅ | `sessionCapabilities.additionalDirectories` advertised |
 | `session/close` / `session/resume` | ✅ | |
 
 Last updated against the ACP v1 documentation exported in `docs/acp-v1/`.

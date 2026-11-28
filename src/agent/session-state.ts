@@ -12,6 +12,10 @@ export type SessionState = {
   title?: string;
   reasoningLevel: string;
   mode: string;
+  /** Whether automatic transcript compaction may run for this session. */
+  compactionEnabled: boolean;
+  /** Whether the client accepts `type: "boolean"` config options. */
+  supportsBooleanConfig: boolean;
   deleted?: boolean;
   allowedTools: Set<ToolName>;
   /** Tools the user rejected for the rest of the session; see `reject_always`. */
@@ -36,6 +40,10 @@ export function createSessionState(params: {
   mode?: string;
   /** Reasoning effort the session opens at; `medium` by default. */
   reasoningLevel?: string;
+  /** Automatic compaction is on unless the settings disable it. */
+  compactionEnabled?: boolean;
+  /** Set from the client capabilities that opened this session. */
+  supportsBooleanConfig?: boolean;
   history?: LlmMessage[];
   skills?: Skill[];
 }): SessionState {
@@ -48,6 +56,8 @@ export function createSessionState(params: {
     title: undefined,
     reasoningLevel: params.reasoningLevel ?? "medium",
     mode: params.mode ?? "build",
+    compactionEnabled: params.compactionEnabled ?? true,
+    supportsBooleanConfig: params.supportsBooleanConfig ?? false,
     deleted: false,
     allowedTools: new Set(),
     deniedTools: new Set(),

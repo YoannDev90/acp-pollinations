@@ -6,7 +6,9 @@ import { PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import type {
   SessionConfigOption,
   SessionConfigSelectGroup,
+  AuthMethodTerminal,
   ClientSessionCapabilities,
+  ContentBlock,
   CreateElicitationRequest,
   CreateElicitationResponse,
   NewSessionRequest,
@@ -40,6 +42,7 @@ type ClientKnobs = {
   capabilities?: {
     fs?: boolean;
     terminal?: boolean;
+    auth?: { terminal?: boolean };
     session?: ClientSessionCapabilities;
     elicitation?: { form?: boolean; url?: boolean };
   };
@@ -131,7 +134,7 @@ async function withAgent(
 async function withUnopenedSession(
   overrides: Partial<AgentConfig>,
   op: (args: { cwd: string; harness: Harness }) => Promise<void>,
-  knobs: { settings?: ResolveConfigOptions } = {},
+  knobs: { settings?: ResolveConfigOptions; capabilities?: ClientKnobs["capabilities"] } = {},
 ): Promise<void> {
   const server = await startFakeLlmServer([]);
   servers.push(server);
@@ -161,9 +164,17 @@ async function withUnopenedSession(
       : {}),
   });
 
-  await withInProcessClient(agent, { cwd: workspace.path, skipSession: true }, async (harness) => {
-    await op({ cwd: workspace.path, harness });
-  });
+  await withInProcessClient(
+    agent,
+    {
+      cwd: workspace.path,
+      skipSession: true,
+      ...(knobs.capabilities ? { capabilities: knobs.capabilities } : {}),
+    },
+    async (harness) => {
+      await op({ cwd: workspace.path, harness });
+    },
+  );
 }
 
 /** Collects the agent's streamed text from the update log. */
@@ -1015,7 +1026,7 @@ describe("session setup validation", () => {
       async ({ cwd, harness }) => {
         expect(
           harness.initializeResponse.authMethods?.map((method) => method.id),
-        ).toContain("pollinations-api-key");
+        ).toEqual(["pollinations-api-key"]);
         expect(harness.initializeResponse.agentCapabilities?.auth?.logout).toEqual({});
 
         // The agent only accepts a method it advertised.
@@ -1039,6 +1050,26 @@ describe("session setup validation", () => {
         ).rejects.toMatchObject({ code: -32000 });
       },
       { settings: { env: { POLLINATIONS_API_KEY: "sk_live" } } },
+    );
+  });
+
+  it("offers terminal authentication only when the client can run it", async () => {
+    await withUnopenedSession(
+      { apiKey: "sk_test" },
+      async ({ harness }) => {
+        const methods = harness.initializeResponse.authMethods ?? [];
+        const terminal = methods.find(
+          (method): method is AuthMethodTerminal =>
+            "type" in method && method.type === "terminal",
+        );
+
+        expect(terminal?.id).toBe("pollinations-terminal-login");
+        expect(terminal?.args).toEqual(["--login"]);
+        // The protocol-driven method stays available for clients that cannot
+        // reproduce the agent launch command.
+        expect(methods.map((method) => method.id)).toContain("pollinations-api-key");
+      },
+      { capabilities: { auth: { terminal: true } } },
     );
   });
 
@@ -1129,6 +1160,78 @@ describe("model picker", () => {
       await harness.prompt("after the switch");
       expect(server.requests[1]?.reasoning_effort).toBe("high");
     });
+  });
+
+  it("advertises auto-compaction only to clients that support boolean options", async () => {
+    const capability = {
+      capabilities: {
+        session: { configOptions: { boolean: {} } },
+      },
+    };
+    const state = await createTmpDir("acp-compaction-toggle");
+    cleanups.push(state.cleanup);
+
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      const options = harness.session.newSessionResponse.configOptions ?? [];
+      expect(options.map((option) => option.id)).toEqual(["model", "reasoning"]);
+      expect(options.some((option) => option.type === "boolean")).toBe(false);
+
+      // A client that was not offered the option cannot set it.
+      await expect(
+        harness.ctx.request("session/set_config_option", {
+          sessionId: harness.session.sessionId,
+          configId: "compaction",
+          type: "boolean",
+          value: false,
+        }),
+      ).rejects.toMatchObject({ code: -32602, message: expect.stringContaining("not advertised") });
+    });
+
+    await withAgent(
+      [{ text: "unused" }],
+      { sessionsDir: state.path },
+      async ({ harness }) => {
+        const options = harness.session.newSessionResponse.configOptions ?? [];
+        const compaction = options.find((option) => option.id === "compaction");
+        expect(compaction?.type).toBe("boolean");
+        expect(compaction?.currentValue).toBe(true);
+
+        // The boolean payload is validated, not coerced from a string.
+        await expect(
+          harness.ctx.request("session/set_config_option", {
+            sessionId: harness.session.sessionId,
+            configId: "compaction",
+            value: "false",
+          }),
+        ).rejects.toMatchObject({ code: -32602, message: expect.stringContaining("boolean") });
+
+        const response = await harness.ctx.request("session/set_config_option", {
+          sessionId: harness.session.sessionId,
+          configId: "compaction",
+          type: "boolean",
+          value: false,
+        });
+        const updated = (response.configOptions ?? []).find(
+          (option) => option.id === "compaction",
+        );
+        expect(updated?.currentValue).toBe(false);
+
+        // Like the other selectors, the toggle is part of the saved session.
+        await harness.ctx.request("session/close", {
+          sessionId: harness.session.sessionId,
+        });
+        const loaded = await harness.ctx.request("session/load", {
+          sessionId: harness.session.sessionId,
+          cwd: harness.cwd,
+          mcpServers: [],
+        });
+        expect(
+          (loaded.configOptions ?? []).find((option) => option.id === "compaction")
+            ?.currentValue,
+        ).toBe(false);
+      },
+      { client: capability },
+    );
   });
 
   it("keeps each session's model independent", async () => {
@@ -1469,7 +1572,7 @@ describe("session restore (load and resume)", () => {
     });
   });
 
-  it("replays restored multimodal content as readable text", async () => {
+  it("replays restored multimodal content as ACP content blocks", async () => {
     await withRestartedAgent(
       [{ text: "first" }, { text: "seen" }],
       async ({ sessionId, harness }) => {
@@ -1483,12 +1586,33 @@ describe("session restore (load and resume)", () => {
 
         const userChunks = harness.notifications
           .filter((entry) => entry.method === "session/update")
-          .map((entry) => (entry.params as { update?: { sessionUpdate?: string; content?: { text?: string } } } | undefined)?.update)
-          .filter((update) => update?.sessionUpdate === "user_message_chunk")
-          .map((update) => update?.content?.text ?? "");
+          .map(
+            (entry) =>
+              (
+                entry.params as {
+                  update?: {
+                    sessionUpdate?: string;
+                    messageId?: string;
+                    content?: ContentBlock;
+                  };
+                }
+              ).update,
+          )
+          .filter((update) => update?.sessionUpdate === "user_message_chunk");
 
-        expect(userChunks).toContain("describe\n\n[image]\n\n[audio]");
-        expect(userChunks).toContain("the opening line");
+        expect(userChunks.map((update) => update?.content)).toEqual(
+          expect.arrayContaining([
+            { type: "text", text: "the opening line" },
+            { type: "text", text: "describe" },
+            { type: "image", data: "AAAA", mimeType: "image/png" },
+            { type: "audio", data: "BBBB", mimeType: "audio/wav" },
+          ]),
+        );
+
+        // The three parts of the multimodal prompt are one message.
+        const media = userChunks.filter((update) => update?.content?.type !== "text");
+        expect(media).toHaveLength(2);
+        expect(new Set(media.map((update) => update?.messageId)).size).toBe(1);
       },
       async (harness) => {
         await harness.prompt([
@@ -1836,6 +1960,7 @@ describe("session listing and deletion", () => {
       const capabilities = harness.initializeResponse.agentCapabilities?.sessionCapabilities;
       expect(capabilities?.list).toEqual({});
       expect(capabilities?.delete).toEqual({});
+      expect(capabilities?.additionalDirectories).toEqual({});
     });
   });
 
@@ -2110,6 +2235,26 @@ describe("compaction", () => {
       await harness.prompt("the second question");
       expect(server.requests).toHaveLength(2);
     });
+  });
+
+  it("skips automatic compaction when the client turned it off", async () => {
+    await withOverflowingSession(
+      100,
+      { session: { configOptions: { boolean: {} } } },
+      async ({ harness, server }) => {
+        await harness.ctx.request("session/set_config_option", {
+          sessionId: harness.session.sessionId,
+          configId: "compaction",
+          type: "boolean",
+          value: false,
+        });
+
+        await harness.prompt("the second question");
+
+        // Two requests, one per turn: the transcript was left alone.
+        expect(server.requests).toHaveLength(2);
+      },
+    );
   });
 
   it("reports the compaction lifecycle to a client that supports it", async () => {

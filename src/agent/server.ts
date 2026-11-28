@@ -10,6 +10,7 @@ import {
 import type {
   AgentApp,
   AgentContext,
+  AuthMethod,
   ClientCapabilities,
   ContentBlock,
   SessionConfigOption,
@@ -47,7 +48,13 @@ import {
   ToolError,
   executeTool,
 } from "../tools/index.js";
-import { promptToModelContent, promptToText, rebaseHistory, systemMessage } from "../messages.js";
+import {
+  historyContentBlocks,
+  promptToModelContent,
+  promptToText,
+  rebaseHistory,
+  systemMessage,
+} from "../messages.js";
 import {
   defaultSkillRoots,
   discoverSkills,
@@ -86,6 +93,9 @@ export { promptToText } from "../messages.js";
 /** Config option id for the reasoning/thought-level selector. */
 const REASONING_CONFIG_ID = "reasoning";
 
+/** Config option id for the per-session automatic-compaction toggle. */
+const COMPACTION_CONFIG_ID = "compaction";
+
 /**
  * The single ACP authentication method this agent advertises.
  *
@@ -94,6 +104,9 @@ const REASONING_CONFIG_ID = "reasoning";
  * never crosses the ACP connection.
  */
 const AUTH_METHOD_ID = "pollinations-api-key";
+
+/** Terminal method id; the client runs the agent with `--login` itself. */
+const TERMINAL_AUTH_METHOD_ID = "pollinations-terminal-login";
 
 /**
  * How long `shutdown()` waits for an aborted turn to unwind before writing
@@ -342,6 +355,17 @@ export function createPollinationsAgent(
     return skills;
   }
 
+  /**
+   * Whether this connection may receive boolean config options.
+   *
+   * The capability is per connection, so it is captured on the session when it
+   * opens and every later option payload follows that decision.
+   */
+  function clientSupportsBooleanConfig(ctx: { client: AgentContext }): boolean {
+    const capabilities = clientCapabilities.get(connectionKey(ctx.client));
+    return Boolean(capabilities?.session?.configOptions?.boolean);
+  }
+
   /* ---------------------------------------------------------------- *
    * Slash commands
    * ---------------------------------------------------------------- */
@@ -476,10 +500,7 @@ export function createPollinationsAgent(
         const models = await modelCatalog();
         await notify({
           sessionUpdate: "config_option_update",
-          configOptions: [
-            buildModelOption(models, session.model),
-            buildReasoningOption(arg),
-          ],
+          configOptions: buildConfigOptions(session, models),
         });
         return `Switched reasoning level to ${session.reasoningLevel}.`;
       },
@@ -647,10 +668,29 @@ export function createPollinationsAgent(
     // The SDK's schema defaults `clientCapabilities` at runtime, so the
     // `null` fallback is a type-level guard the parser already discharged.
     /* v8 ignore next */
-    clientCapabilities.set(
-      connectionKey(ctx.client),
-      ctx.params.clientCapabilities ?? null,
-    );
+    const clientCapabilitiesValue = ctx.params.clientCapabilities ?? null;
+    clientCapabilities.set(connectionKey(ctx.client), clientCapabilitiesValue);
+
+    const authMethods: AuthMethod[] = [
+      {
+        id: AUTH_METHOD_ID,
+        name: "Pollinations API key",
+        description:
+          "Reload the key from POLLINATIONS_API_KEY, the settings file, or `polli auth login`.",
+      },
+    ];
+    // The client can only run the terminal flow when it can reproduce this
+    // agent's launch command, so the method is offered only on request.
+    if (clientCapabilitiesValue?.auth?.terminal) {
+      authMethods.push({
+        id: TERMINAL_AUTH_METHOD_ID,
+        name: "Log in from the terminal",
+        description: "Runs the Pollinations CLI login in an interactive terminal.",
+        type: "terminal",
+        args: ["--login"],
+      });
+    }
+
     return {
       protocolVersion: PROTOCOL_VERSION,
       agentCapabilities: {
@@ -658,16 +698,15 @@ export function createPollinationsAgent(
         loadSession: true,
         promptCapabilities: { embeddedContext: true, image: true, audio: true },
         mcpCapabilities: { http: true, sse: true },
-        sessionCapabilities: { list: {}, delete: {}, close: {}, resume: {} },
-      },
-      authMethods: [
-        {
-          id: AUTH_METHOD_ID,
-          name: "Pollinations API key",
-          description:
-            "Reload the key from POLLINATIONS_API_KEY, the settings file, or `polli auth login`.",
+        sessionCapabilities: {
+          list: {},
+          delete: {},
+          close: {},
+          resume: {},
+          additionalDirectories: {},
         },
-      ],
+      },
+      authMethods,
       agentInfo: {
         name: AGENT_NAME,
         title: AGENT_TITLE,
@@ -762,6 +801,8 @@ export function createPollinationsAgent(
       model,
       mode: defaults.defaultMode,
       reasoningLevel: defaults.defaultReasoning,
+      compactionEnabled: config.compactionThresholdTokens >= 0,
+      supportsBooleanConfig: clientSupportsBooleanConfig(ctx),
       history: [systemMessage(roots[0] as string, skills)],
       skills,
     });
@@ -809,10 +850,7 @@ export function createPollinationsAgent(
         currentModeId: session.mode,
         availableModes: [...AVAILABLE_MODES],
       },
-      configOptions: [
-        buildModelOption(await modelCatalog(), model),
-        buildReasoningOption(session.reasoningLevel),
-      ],
+      configOptions: buildConfigOptions(session, await modelCatalog()),
     };
   });
 
@@ -847,10 +885,7 @@ export function createPollinationsAgent(
           currentModeId: live.mode,
           availableModes: [...AVAILABLE_MODES],
         },
-        configOptions: [
-          buildModelOption(await modelCatalog(), live.model),
-          buildReasoningOption(live.reasoningLevel),
-        ],
+        configOptions: buildConfigOptions(live, await modelCatalog()),
       };
 
     const stored = await store.load(sessionId);
@@ -874,6 +909,9 @@ export function createPollinationsAgent(
       cwd: root,
       roots: loadedRoots,
       model: stored.model,
+      compactionEnabled:
+        stored.compactionEnabled ?? config.compactionThresholdTokens >= 0,
+      supportsBooleanConfig: clientSupportsBooleanConfig(ctx),
       history: rebaseHistory(stored.history, root, stored.cwd, skills),
       skills,
     });
@@ -909,18 +947,19 @@ export function createPollinationsAgent(
       });
     }, 50);
     for (const message of session.history) {
-      if (message.role === "user") {
-        await notify({
-          sessionUpdate: "user_message_chunk",
-          messageId: nextMessageId(session),
-          content: { type: "text", text: historyText(message) },
-        });
-      } else if (message.role === "assistant" && message.content) {
-        await notify({
-          sessionUpdate: "agent_message_chunk",
-          messageId: nextMessageId(session),
-          content: { type: "text", text: historyText(message) },
-        });
+      const role =
+        message.role === "user"
+          ? "user_message_chunk"
+          : message.role === "assistant" && message.content
+            ? "agent_message_chunk"
+            : null;
+      if (!role) continue;
+
+      // Every block of one message shares its id, so the client can render
+      // text and inline media as a single turn.
+      const messageId = nextMessageId(session);
+      for (const content of historyContentBlocks(message)) {
+        await notify({ sessionUpdate: role, messageId, content });
       }
     }
 
@@ -929,10 +968,7 @@ export function createPollinationsAgent(
         currentModeId: session.mode,
         availableModes: [...AVAILABLE_MODES],
       },
-      configOptions: [
-        buildModelOption(await modelCatalog(), session.model),
-        buildReasoningOption(session.reasoningLevel),
-      ],
+      configOptions: buildConfigOptions(session, await modelCatalog()),
     };
   });
 
@@ -961,10 +997,7 @@ export function createPollinationsAgent(
           currentModeId: live.mode,
           availableModes: [...AVAILABLE_MODES],
         },
-        configOptions: [
-          buildModelOption(await modelCatalog(), live.model),
-          buildReasoningOption(live.reasoningLevel),
-        ],
+        configOptions: buildConfigOptions(live, await modelCatalog()),
       };
     }
 
@@ -989,6 +1022,9 @@ export function createPollinationsAgent(
       cwd: root,
       roots: loadedRoots,
       model: stored.model,
+      compactionEnabled:
+        stored.compactionEnabled ?? config.compactionThresholdTokens >= 0,
+      supportsBooleanConfig: clientSupportsBooleanConfig(ctx),
       history: rebaseHistory(stored.history, root, stored.cwd, skills),
       skills,
     });
@@ -1027,10 +1063,7 @@ export function createPollinationsAgent(
         currentModeId: session.mode,
         availableModes: [...AVAILABLE_MODES],
       },
-      configOptions: [
-        buildModelOption(await modelCatalog(), session.model),
-        buildReasoningOption(session.reasoningLevel),
-      ],
+      configOptions: buildConfigOptions(session, await modelCatalog()),
     };
   });
 
@@ -1123,10 +1156,7 @@ export function createPollinationsAgent(
 
       session.model = value;
       await persist(session);
-      const configOptions = [
-        buildModelOption(models, value),
-        buildReasoningOption(session.reasoningLevel),
-      ];
+      const configOptions = buildConfigOptions(session, models);
       const notify = createNotifier(ctx.client, session.id);
       await notify({ sessionUpdate: "config_option_update", configOptions });
       return { configOptions };
@@ -1150,10 +1180,30 @@ export function createPollinationsAgent(
       session.reasoningLevel = value;
       await persist(session);
       const models = await modelCatalog();
-      const configOptions = [
-        buildModelOption(models, session.model),
-        buildReasoningOption(value),
-      ];
+      const configOptions = buildConfigOptions(session, models);
+      const notify = createNotifier(ctx.client, session.id);
+      await notify({ sessionUpdate: "config_option_update", configOptions });
+      return { configOptions };
+    }
+
+    if (configId === COMPACTION_CONFIG_ID) {
+      if (!session.supportsBooleanConfig) {
+        throw RequestError.invalidParams(
+          { configId, value },
+          `"${COMPACTION_CONFIG_ID}" was not advertised to this client.`,
+        );
+      }
+      const type = "type" in ctx.params ? ctx.params.type : undefined;
+      if (type !== "boolean" || typeof value !== "boolean") {
+        throw RequestError.invalidParams(
+          { configId, type, value },
+          `"${COMPACTION_CONFIG_ID}" takes a boolean.`,
+        );
+      }
+
+      session.compactionEnabled = value;
+      await persist(session);
+      const configOptions = buildConfigOptions(session, await modelCatalog());
       const notify = createNotifier(ctx.client, session.id);
       await notify({ sessionUpdate: "config_option_update", configOptions });
       return { configOptions };
@@ -1161,7 +1211,7 @@ export function createPollinationsAgent(
 
     throw RequestError.invalidParams(
       { configId, value },
-      `Unknown config option "${configId}". This agent only exposes "${MODEL_CONFIG_ID}" and "${REASONING_CONFIG_ID}".`,
+      `Unknown config option "${configId}".`,
     );
   });
 
@@ -1452,6 +1502,7 @@ export function createPollinationsAgent(
       title: session.title,
       reasoningLevel: session.reasoningLevel,
       mode: session.mode,
+      compactionEnabled: session.compactionEnabled,
       allowedTools: [...session.allowedTools],
       deniedTools: [...session.deniedTools],
       messageCounter: session.messageCounter,
@@ -1484,9 +1535,12 @@ export function createPollinationsAgent(
     signal: AbortSignal,
     capabilities: ClientCapabilities | null,
   ): Promise<void> {
+    if (!session.compactionEnabled) return;
+
     let threshold = config.compactionThresholdTokens;
-    if (threshold === 0) {
-      // Auto: use 85% of the model's context window.
+    if (threshold <= 0) {
+      // Auto, including a session that re-enabled compaction after the
+      // settings disabled it: use 85% of the model's context window.
       const models = await modelCatalog();
       const info = models.find((model) => model.id === session.model);
       const contextWindow = info?.contextLength ?? 128_000;
@@ -1571,14 +1625,6 @@ export function createPollinationsAgent(
       // subsequent turn; the current turn's usage report re-arms the threshold.
       session.lastPromptTokens = 0;
     }
-  }
-
-  /** Flattens restored multimodal content back into display text. */
-  function historyText(message: LlmMessage): string {
-    if (!Array.isArray(message.content)) return message.content ?? "";
-    return message.content
-      .map((part) => (part.type === "text" ? part.text : `[${part.type === "image_url" ? "image" : "audio"}]`))
-      .join("\n\n");
   }
 
   /**
@@ -2027,6 +2073,27 @@ function buildReasoningOption(current: string): SessionConfigOption {
       name: level.name,
     })),
   };
+}
+
+/** The complete option set for a session, gated by the client's capabilities. */
+function buildConfigOptions(
+  session: SessionState,
+  models: readonly CatalogModel[],
+): SessionConfigOption[] {
+  const options = [
+    buildModelOption(models, session.model),
+    buildReasoningOption(session.reasoningLevel),
+  ];
+  if (session.supportsBooleanConfig) {
+    options.push({
+      type: "boolean",
+      id: COMPACTION_CONFIG_ID,
+      name: "Auto-compaction",
+      description: "Summarise the transcript when it nears the context limit",
+      currentValue: session.compactionEnabled,
+    });
+  }
+  return options;
 }
 
 function toRequestError(error: unknown): RequestError {

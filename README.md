@@ -99,6 +99,13 @@ sources above and enables new sessions; `logout` drops the configured key and
 blocks new sessions until `authenticate` runs again. Already-open sessions keep
 their client. The secret is never sent over the ACP connection.
 
+When a client advertises `auth.terminal`, a second method is offered. Selecting
+it makes the client relaunch `pollinations-acp-server --login` in an
+interactive terminal; that process runs `polli auth login` and exits with its
+status. It therefore needs `@pollinations/cli` installed (see above). The
+protocol-driven `pollinations-api-key` method remains available to clients that
+cannot reproduce the agent's launch command.
+
 ## Configuration
 
 Configuration is read from environment variables first, then from an editable
@@ -143,11 +150,18 @@ are ignored for the same reason.
 Switching to an unlisted model is rejected with `-32602` naming the available
 ids. The session's own model is always re-selectable.
 
+A `reasoning` config option selects the thought level. Clients that advertise
+`session.configOptions.boolean` also get a `compaction` boolean controlling
+automatic transcript summarisation for that session; it defaults to on unless
+`compaction_threshold_tokens` is negative.
+
 ## Sessions
 
 Sessions persist to `$POLLINATIONS_HOME/sessions/<id>.json` (atomic
 write-then-rename, validated on read). `session/load` restores the context in
-front of the model and replays the transcript so the client can render it.
+front of the model and replays the transcript so the client can render it,
+including image and audio blocks from multimodal prompts. A corrupt media part
+degrades to a text placeholder rather than dropping the message.
 
 - `session/list` — paged (50 per page), filterable by workspace.
 - `session/delete` — aborts any turn in flight and removes the file.

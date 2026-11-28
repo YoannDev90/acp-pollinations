@@ -2,18 +2,6 @@
 
 ## Priority candidates
 
-### ACP protocol follow-ups
-
-- Advertise `sessionCapabilities.additionalDirectories`: session setup already
-  accepts the field, but conforming clients will not send it until the
-  capability is declared.
-- Support boolean session config options when the client advertises
-  `session.configOptions.boolean`.
-- Replay image and audio blocks on `session/load` instead of reducing them to
-  text placeholders.
-- Offer a terminal authentication method when the client advertises
-  `auth.terminal`.
-
 ### Multimodal prompt follow-ups
 
 Inline image and audio prompt blocks are supported, including persistence and

@@ -66,6 +66,7 @@ export type Harness = {
   capabilities?: {
     fs?: boolean;
     terminal?: boolean;
+    auth?: { terminal?: boolean };
     session?: ClientSessionCapabilities;
     elicitation?: { form?: boolean; url?: boolean };
   };
@@ -94,6 +95,7 @@ type BaseOptions = {
   capabilities?: {
     fs?: boolean;
     terminal?: boolean;
+    auth?: { terminal?: boolean };
     session?: ClientSessionCapabilities;
     elicitation?: { form?: boolean; url?: boolean };
   };
@@ -339,6 +341,7 @@ async function runScenario(
     clientCapabilities: {
       ...(harness.capabilities?.fs === false ? {} : { fs: { readTextFile: true, writeTextFile: true } }),
       ...(harness.capabilities?.terminal === false ? {} : { terminal: true }),
+      ...(harness.capabilities?.auth ? { auth: harness.capabilities.auth } : {}),
       ...(harness.capabilities?.session ? { session: harness.capabilities.session } : {}),
       ...(harness.capabilities?.elicitation
         ? {

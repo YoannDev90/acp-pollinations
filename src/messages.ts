@@ -113,6 +113,50 @@ function audioPart(data: string, mimeType: string): LlmContentPart | null {
   return format ? { type: "input_audio", input_audio: { data, format } } : null;
 }
 
+/**
+ * Turns a persisted transcript message back into ACP content blocks.
+ *
+ * `session/load` has to replay the conversation in the same shape the client
+ * originally saw. Inline media lives in provider-shaped parts, so it is
+ * decoded back to ACP image/audio blocks; a corrupt part degrades to a text
+ * placeholder rather than dropping the message.
+ */
+export function historyContentBlocks(message: LlmMessage): ContentBlock[] {
+  if (message.content === null) return [{ type: "text", text: "" }];
+  if (typeof message.content === "string") {
+    return [{ type: "text", text: message.content }];
+  }
+
+  return message.content.map((part): ContentBlock => {
+    if (part.type === "text") return { type: "text", text: part.text };
+
+    if (part.type === "image_url") {
+      const image = parseDataUrl(part.image_url.url);
+      return image
+        ? { type: "image", data: image.data, mimeType: image.mimeType }
+        : { type: "text", text: "[image]" };
+    }
+
+    const mimeType = audioMimeType(part.input_audio.format);
+    return mimeType
+      ? { type: "audio", data: part.input_audio.data, mimeType }
+      : { type: "text", text: "[audio]" };
+  });
+}
+
+/** Splits a `data:<mime>;base64,<payload>` URL, or returns `null` for anything else. */
+function parseDataUrl(url: string): { mimeType: string; data: string } | null {
+  const match = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+  return match ? { mimeType: match[1]!, data: match[2]! } : null;
+}
+
+/** ACP MIME type for the provider's compact audio format name. */
+function audioMimeType(format: string): string | null {
+  if (format === "wav") return "audio/wav";
+  if (format === "mp3") return "audio/mpeg";
+  return null;
+}
+
 export function systemMessage(cwd: string, skills: readonly Skill[] = []): LlmMessage {
   const skillIndex = renderSkillsIndex(skills);
   return {

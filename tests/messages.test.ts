@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 
 import {
+  historyContentBlocks,
   promptToModelContent,
   promptToText,
   rebaseHistory,
@@ -26,6 +27,54 @@ describe("systemMessage", () => {
 
   it("leaves the index out when no skill is installed", () => {
     expect(systemMessage("/workspace", []).content).not.toContain("read_skill");
+  });
+});
+
+describe("historyContentBlocks", () => {
+  it("renders a string message and an empty message", () => {
+    expect(historyContentBlocks({ role: "user", content: "hello" })).toEqual([
+      { type: "text", text: "hello" },
+    ]);
+    expect(historyContentBlocks({ role: "user", content: null })).toEqual([
+      { type: "text", text: "" },
+    ]);
+  });
+
+  it("decodes inline image and audio parts back to ACP blocks", () => {
+    expect(
+      historyContentBlocks({
+        role: "user",
+        content: [
+          { type: "text", text: "describe" },
+          {
+            type: "image_url",
+            image_url: { url: "data:image/png;base64,AAAA" },
+          },
+          { type: "input_audio", input_audio: { data: "BBBB", format: "wav" } },
+          { type: "input_audio", input_audio: { data: "CCCC", format: "mp3" } },
+        ],
+      }),
+    ).toEqual([
+      { type: "text", text: "describe" },
+      { type: "image", data: "AAAA", mimeType: "image/png" },
+      { type: "audio", data: "BBBB", mimeType: "audio/wav" },
+      { type: "audio", data: "CCCC", mimeType: "audio/mpeg" },
+    ]);
+  });
+
+  it("labels malformed persisted media instead of dropping it", () => {
+    expect(
+      historyContentBlocks({
+        role: "user",
+        content: [
+          { type: "image_url", image_url: { url: "https://example.test/a.png" } },
+          { type: "input_audio", input_audio: { data: "AAAA", format: "flac" } },
+        ],
+      }),
+    ).toEqual([
+      { type: "text", text: "[image]" },
+      { type: "text", text: "[audio]" },
+    ]);
   });
 });
 

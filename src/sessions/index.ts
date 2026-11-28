@@ -28,6 +28,8 @@ export type PersistedSession = {
   reasoningLevel?: string;
   /** Current session mode (build/plan/ask). */
   mode?: string;
+  /** Whether automatic compaction is enabled; absent means the startup default. */
+  compactionEnabled?: boolean;
   allowedTools: string[];
   /** Tools rejected for the rest of the session; see ACP `reject_always`. */
   deniedTools: string[];
@@ -315,6 +317,8 @@ function parseRecord(raw: string): PersistedSession | null {
         ? record.reasoningLevel
         : undefined,
     mode: typeof record.mode === "string" && record.mode.length > 0 ? record.mode : undefined,
+    compactionEnabled:
+      typeof record.compactionEnabled === "boolean" ? record.compactionEnabled : undefined,
     allowedTools: parseStringArray(record.allowedTools) ?? [],
     deniedTools: parseStringArray(record.deniedTools) ?? [],
     messageCounter:
