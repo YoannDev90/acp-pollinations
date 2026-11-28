@@ -49,7 +49,7 @@ import {
   executeTool,
 } from "../tools/index.js";
 import {
-  historyContentBlocks,
+  historyReplayUpdates,
   promptToModelContent,
   promptToText,
   rebaseHistory,
@@ -68,6 +68,7 @@ import type { Skill } from "../skills.js";
 import { shouldCompact, summarizeTranscript } from "../compaction.js";
 import { connectionKey, createNotifier } from "../connection.js";
 import type { SessionState } from "./session-state.js";
+import { isReplayableUpdate } from "../sessions/index.js";
 import { createSessionState } from "./session-state.js";
 import type {
   ToolContext,
@@ -366,6 +367,29 @@ export function createPollinationsAgent(
     return Boolean(capabilities?.session?.configOptions?.boolean);
   }
 
+  /** Records conversation updates before forwarding them to the client. */
+  function recordingNotifier(session: SessionState, notify: Notifier): Notifier {
+    return async (update) => {
+      if (isReplayableUpdate(update)) session.transcript.push(update);
+      await notify(update);
+    };
+  }
+
+  /** Replays the conversation, hiding compaction events from clients without support. */
+  async function replayTranscript(
+    session: SessionState,
+    notify: Notifier,
+    capabilities: ClientCapabilities | null,
+  ): Promise<void> {
+    for (const update of session.transcript) {
+      const isCompaction =
+        update.sessionUpdate === "compaction_update" ||
+        update.sessionUpdate === "compaction_summary_chunk";
+      if (isCompaction && !capabilities?.session?.compaction) continue;
+      await notify(update);
+    }
+  }
+
   /* ---------------------------------------------------------------- *
    * Slash commands
    * ---------------------------------------------------------------- */
@@ -510,6 +534,7 @@ export function createPollinationsAgent(
       takesArg: false,
       run: ({ session }) => {
         session.history = [systemMessage(session.cwd, session.skills)];
+        session.transcript = [];
         session.lastPromptTokens = 0;
         session.costSoFar = 0;
         session.title = undefined;
@@ -877,9 +902,21 @@ export function createPollinationsAgent(
       );
     }
 
-    // Still warm from an earlier turn in this process: nothing to restore.
+    // A warm session still has to replay: the caller may be a fresh client
+    // connection that has never rendered this conversation.
     const live = sessions.get(sessionId);
-    if (live)
+    if (live) {
+      /* v8 ignore next */
+      const capabilities = clientCapabilities.get(connectionKey(ctx.client)) ?? null;
+      const notify = createNotifier(ctx.client, sessionId);
+      const commands = availableCommandsFor(live.skills);
+      setTimeout(() => {
+        void notify({
+          sessionUpdate: "available_commands_update",
+          availableCommands: commands,
+        });
+      }, 50);
+      await replayTranscript(live, notify, capabilities);
       return {
         modes: {
           currentModeId: live.mode,
@@ -887,6 +924,7 @@ export function createPollinationsAgent(
         },
         configOptions: buildConfigOptions(live, await modelCatalog()),
       };
+    }
 
     const stored = await store.load(sessionId);
     if (!stored) throw RequestError.sessionNotFound(sessionId);
@@ -904,6 +942,7 @@ export function createPollinationsAgent(
 
     const root = loadedRoots[0] as string;
     const skills = await skillsForSession(loadedRoots);
+    const history = rebaseHistory(stored.history, root, stored.cwd, skills);
     const session = createSessionState({
       id: sessionId,
       cwd: root,
@@ -912,7 +951,8 @@ export function createPollinationsAgent(
       compactionEnabled:
         stored.compactionEnabled ?? config.compactionThresholdTokens >= 0,
       supportsBooleanConfig: clientSupportsBooleanConfig(ctx),
-      history: rebaseHistory(stored.history, root, stored.cwd, skills),
+      history,
+      transcript: stored.transcript ?? historyReplayUpdates(history),
       skills,
     });
     session.title = stored.title;
@@ -936,6 +976,8 @@ export function createPollinationsAgent(
     session.mcpToolDefinitions = merged.definitions;
 
     // Replay the restored transcript so the client can render the thread again.
+    /* v8 ignore next */
+    const capabilities = clientCapabilities.get(connectionKey(ctx.client)) ?? null;
     const notify = createNotifier(ctx.client, sessionId);
     // A restored session never saw `session/new` in this process, so the
     // command list — skills included — has to be advertised again here.
@@ -946,22 +988,7 @@ export function createPollinationsAgent(
         availableCommands: commands,
       });
     }, 50);
-    for (const message of session.history) {
-      const role =
-        message.role === "user"
-          ? "user_message_chunk"
-          : message.role === "assistant" && message.content
-            ? "agent_message_chunk"
-            : null;
-      if (!role) continue;
-
-      // Every block of one message shares its id, so the client can render
-      // text and inline media as a single turn.
-      const messageId = nextMessageId(session);
-      for (const content of historyContentBlocks(message)) {
-        await notify({ sessionUpdate: role, messageId, content });
-      }
-    }
+    await replayTranscript(session, notify, capabilities);
 
     return {
       modes: {
@@ -1017,6 +1044,7 @@ export function createPollinationsAgent(
 
     const root = loadedRoots[0] as string;
     const skills = await skillsForSession(loadedRoots);
+    const history = rebaseHistory(stored.history, root, stored.cwd, skills);
     const session = createSessionState({
       id: sessionId,
       cwd: root,
@@ -1025,7 +1053,8 @@ export function createPollinationsAgent(
       compactionEnabled:
         stored.compactionEnabled ?? config.compactionThresholdTokens >= 0,
       supportsBooleanConfig: clientSupportsBooleanConfig(ctx),
-      history: rebaseHistory(stored.history, root, stored.cwd, skills),
+      history,
+      transcript: stored.transcript ?? historyReplayUpdates(history),
       skills,
     });
     session.title = stored.title;
@@ -1262,7 +1291,10 @@ export function createPollinationsAgent(
     /* v8 ignore next */
     const capabilities =
       clientCapabilities.get(connectionKey(ctx.client)) ?? null;
-    const notify = createNotifier(ctx.client, session.id);
+    const notify = recordingNotifier(
+      session,
+      createNotifier(ctx.client, session.id),
+    );
 
     try {
       process.stderr.write(
@@ -1508,6 +1540,7 @@ export function createPollinationsAgent(
       messageCounter: session.messageCounter,
       lastPromptTokens: session.lastPromptTokens,
       history: session.history,
+      transcript: session.transcript,
     };
 
     try {
@@ -1640,18 +1673,21 @@ export function createPollinationsAgent(
     session: SessionState,
     modelText?: string,
   ): Promise<void> {
-    const text = promptToText(prompt);
     const messageId = nextMessageId(session);
     session.history.push({
       role: "user",
       content: promptToModelContent(prompt, modelText),
     });
 
-    await notify({
-      sessionUpdate: "user_message_chunk",
-      messageId,
-      content: { type: "text", text },
-    });
+    // Echo the blocks as sent, not their flattened text: `session/load` has to
+    // put the same media back in front of the client later.
+    for (const content of prompt) {
+      await notify({
+        sessionUpdate: "user_message_chunk",
+        messageId,
+        content,
+      });
+    }
   }
 
   type ModelOutcome =

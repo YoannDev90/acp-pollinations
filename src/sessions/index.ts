@@ -2,11 +2,14 @@ import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import type { SessionUpdate } from "@agentclientprotocol/sdk";
+
 import type { LlmContentPart, LlmMessage, LlmRole, LlmToolCall } from "../llm.js";
 
 /**
- * On-disk schema version, bumped whenever the record shape changes.
+ * On-disk schema version, bumped for incompatible record changes.
  *
+ * Additive optional fields keep older records readable and do not need a bump.
  * An unknown version is treated as "no such session" rather than migrated:
  * a coding agent's history is cheap to rebuild and expensive to get subtly
  * wrong, so a stale file should degrade to a fresh thread.
@@ -15,6 +18,27 @@ export const SESSION_RECORD_VERSION = 1;
 
 /** Sessions kept on disk; the oldest records are dropped past this count. */
 export const MAX_PERSISTED_SESSIONS = 200;
+
+/**
+ * Session updates that make up the replayable conversation.
+ *
+ * Session state such as modes, options, usage, and notices is deliberately
+ * excluded: only what the client would render as history is saved.
+ */
+const REPLAYABLE_UPDATE_KINDS = new Set<string>([
+  "user_message_chunk",
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+  "plan",
+  "compaction_update",
+  "compaction_summary_chunk",
+]);
+
+export function isReplayableUpdate(update: SessionUpdate): boolean {
+  return REPLAYABLE_UPDATE_KINDS.has(update.sessionUpdate);
+}
 
 /** A session as written to disk — everything needed to rebuild it. */
 export type PersistedSession = {
@@ -43,6 +67,11 @@ export type PersistedSession = {
    */
   lastPromptTokens: number;
   history: LlmMessage[];
+  /**
+   * Updates to replay on `session/load`, in the order the client first saw
+   * them. Absent on records written before the transcript was kept.
+   */
+  transcript?: SessionUpdate[];
 };
 
 /**
@@ -331,7 +360,28 @@ function parseRecord(raw: string): PersistedSession | null {
         ? Math.max(0, Math.trunc(record.lastPromptTokens))
         : 0,
     history,
+    transcript: parseTranscript(record.transcript),
   };
+}
+
+/**
+ * Keeps transcript entries this agent wrote, dropping anything else.
+ *
+ * A record may come from an older version or a partial write. An unusable
+ * transcript falls back to history reconstruction, while a single bad entry is
+ * skipped so the rest of the conversation still replays.
+ */
+function parseTranscript(value: unknown): SessionUpdate[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+
+  const transcript: SessionUpdate[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const kind = (entry as { sessionUpdate?: unknown }).sessionUpdate;
+    if (typeof kind !== "string" || !REPLAYABLE_UPDATE_KINDS.has(kind)) continue;
+    transcript.push(entry as SessionUpdate);
+  }
+  return transcript;
 }
 
 function parseStringArray(value: unknown): string[] | null {

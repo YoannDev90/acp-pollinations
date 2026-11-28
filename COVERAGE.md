@@ -13,7 +13,7 @@ Legend: ✅ implemented, ❌ not implemented (optional in most cases).
 | `logout` | ✅ | blocks new sessions until `authenticate` |
 | Terminal auth method | ✅ | offered only to clients advertising `auth.terminal` |
 | `session/new` | ✅ | `cwd`, `additionalDirectories`, `mcpServers` |
-| `session/load` | ✅ | restores history and replays text, image, and audio blocks |
+| `session/load` | ✅ | restores history and replays messages, thoughts, tool calls, plans, and compaction events |
 | `session/resume` | ✅ | restores context without replay |
 | `session/list` | ✅ | paged, filterable by `cwd` |
 | `session/delete` | ✅ | aborts the turn and removes the file |

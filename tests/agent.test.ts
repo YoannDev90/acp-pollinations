@@ -1558,6 +1558,99 @@ describe("session restore (load and resume)", () => {
     });
   });
 
+  it("replays a live session when load arrives without closing it first", async () => {
+    await withAgent([{ text: "hello again" }], {}, async ({ harness }) => {
+      await harness.prompt("hello");
+
+      const replayed = () =>
+        harness.notifications
+          .filter((entry) => entry.method === "session/update")
+          .map((entry) => (entry.params as { update?: { sessionUpdate?: string } }).update)
+          .filter((update) => update !== undefined);
+      const before = replayed().filter(
+        (update) => update.sessionUpdate === "user_message_chunk",
+      ).length;
+      const agentBefore = replayed().filter(
+        (update) => update.sessionUpdate === "agent_message_chunk",
+      ).length;
+
+      await harness.ctx.request("session/load", {
+        sessionId: harness.session.sessionId,
+        cwd: harness.cwd,
+        mcpServers: [],
+      });
+
+      expect(
+        replayed().filter((update) => update.sessionUpdate === "user_message_chunk"),
+      ).toHaveLength(before + 1);
+      expect(
+        replayed().filter((update) => update.sessionUpdate === "agent_message_chunk"),
+      ).toHaveLength(agentBefore * 2);
+    });
+  });
+
+  it("hides stored compaction replay from clients without support", async () => {
+    const state = await createTmpDir("acp-load-compaction");
+    cleanups.push(state.cleanup);
+    const sessionId = "sess_compaction_unsupported";
+
+    await withAgent([], { sessionsDir: state.path }, async ({ cwd, harness }) => {
+      await writeFile(
+        join(state.path, `${sessionId}.json`),
+        JSON.stringify({
+          version: SESSION_RECORD_VERSION,
+          id: sessionId,
+          cwd,
+          roots: [cwd],
+          model: "test-model",
+          history: [
+            { role: "system", content: "system prompt" },
+            { role: "user", content: "hello" },
+          ],
+          transcript: [
+            {
+              sessionUpdate: "user_message_chunk",
+              messageId: "msg_1",
+              content: { type: "text", text: "hello" },
+            },
+            {
+              sessionUpdate: "compaction_update",
+              compactionId: "cmp_1",
+              status: "completed",
+              summary: [{ type: "text", text: "summary" }],
+            },
+            {
+              sessionUpdate: "compaction_summary_chunk",
+              compactionId: "cmp_1",
+              content: { type: "text", text: "more" },
+            },
+          ],
+        }),
+        "utf8",
+      );
+
+      await harness.ctx.request("session/load", {
+        sessionId,
+        cwd,
+        mcpServers: [],
+      });
+
+      const updates = harness.notifications
+        .filter((entry) => entry.method === "session/update")
+        .map((entry) => (entry.params as { update?: { sessionUpdate?: string } }).update);
+      expect(
+        updates.filter((update) => update?.sessionUpdate === "user_message_chunk"),
+      ).toHaveLength(1);
+      expect(
+        updates.filter(
+          (update) =>
+            update?.sessionUpdate === "compaction_update" ||
+            update?.sessionUpdate === "compaction_summary_chunk",
+        ),
+      ).toHaveLength(0);
+    });
+  });
+
   it("restores a thread after a restart, with its model still on the picker", async () => {
     await withRestartedAgent([{ text: "first" }], async ({ sessionId, harness }) => {
       const response = await harness.ctx.request("session/load", {
@@ -1570,6 +1663,56 @@ describe("session restore (load and resume)", () => {
       expect(option?.type).toBe("select");
       expect(option?.currentValue).toBe("test-model");
     });
+  });
+
+  it("replays thoughts and tool calls after a restart", async () => {
+    await withRestartedAgent(
+      [
+        {
+          reasoning: "I should inspect the workspace",
+          toolCalls: [
+            {
+              name: "bash",
+              arguments: JSON.stringify({ command: "echo replayed" }),
+              id: "call_replayed",
+            },
+          ],
+        },
+        { text: "tool finished" },
+      ],
+      async ({ sessionId, harness }) => {
+        await harness.ctx.request("session/load", {
+          sessionId,
+          cwd: harness.cwd,
+          mcpServers: [],
+        });
+
+        const updates = harness.notifications
+          .filter((entry) => entry.method === "session/update")
+          .map((entry) => (entry.params as { update?: { sessionUpdate?: string } }).update)
+          .filter((update) => update !== undefined);
+
+        const thought = updates
+          .filter((update) => update.sessionUpdate === "agent_thought_chunk")
+          .map((update) => (update as { content?: { text?: string } }).content?.text ?? "")
+          .join("");
+        expect(thought).toBe("I should inspect the workspace");
+
+        const call = updates.find(
+          (update) => update.sessionUpdate === "tool_call",
+        ) as { toolCallId?: string; status?: string } | undefined;
+        expect(call?.toolCallId).toBe("call_replayed");
+        expect(call?.status).toBe("pending");
+
+        const completed = updates.find(
+          (update) =>
+            update.sessionUpdate === "tool_call_update" &&
+            (update as { toolCallId?: string }).toolCallId === "call_replayed" &&
+            (update as { status?: string }).status === "completed",
+        );
+        expect(completed).toBeDefined();
+      },
+    );
   });
 
   it("replays restored multimodal content as ACP content blocks", async () => {
@@ -2266,6 +2409,22 @@ describe("compaction", () => {
         .map((update) => String((update as { status?: unknown }).status));
 
       expect(lifecycle).toEqual(["in_progress", "completed"]);
+
+      // Loading the live session replays the compaction entity in order.
+      await harness.ctx.request("session/load", {
+        sessionId: harness.session.sessionId,
+        cwd: harness.cwd,
+        mcpServers: [],
+      });
+      const replayed = harness.notifications
+        .filter((entry) => entry.method === "session/update")
+        .map((entry) => (entry.params as { update?: { sessionUpdate?: string } }).update)
+        .filter(
+          (update): update is { sessionUpdate: string; status?: unknown } =>
+            update?.sessionUpdate === "compaction_update",
+        )
+        .map((update) => String(update.status));
+      expect(replayed.slice(2)).toEqual(["in_progress", "completed"]);
     });
   });
 

@@ -2,20 +2,70 @@
 
 ## Priority candidates
 
-### ACP `session/load` replay completeness
+### Pollinations Pay onboarding
 
-Text and inline media replay correctly, but the transcript is still a partial
-view of the original turn:
+`polli auth login` is the current path to a user key. A native device flow would
+remove that dependency and fit an editor-launched agent better:
 
-- Replay `tool_call` and `tool_call_update` updates for persisted assistant
-  tool calls and their results. Today those messages are skipped.
-- Replay `agent_thought_chunk` from persisted `reasoning_content`; reasoning
-  is stored but never shown again after a reload.
-- Persist and replay compaction events with the same update, chunk, and patch
-  semantics required for live delivery.
-- Replay history when `session/load` hits a session that is still live. The
-  current early return returns the mode and option state without replaying the
-  conversation, although the client may be a fresh connection.
+- Request a device code from `/api/device/code`, show
+  `verification_uri_complete` and `user_code`, then poll `/api/device/token`.
+- Send an optional App Key (`pk_...`) as `client_id` to attribute traffic and
+  support developer earnings.
+- Request only the scopes the agent needs (`profile` and `usage`); generation
+  needs no scope. Keep `keys` and `machines` out of the default consent.
+- Store the returned `sk_...` in the existing protected credential store, show
+  its budget and expiry with `/status`, and start a fresh flow after a `401`.
+- Read `/api/device/userinfo` for the account name and `/account/balance` for
+  the remaining budget.
+
+### Account-aware cost controls
+
+- Add `/usage` for `/account/usage`, `/account/key/usage`, and `/account/balance`.
+- Warn through `notice` before the key budget or balance is exhausted; explain
+  `402` responses with the exact Pollinations error code.
+- Add caller-selected model fallback chains (up to four compatible models) to
+  survive an unhealthy upstream without changing the ACP model picker.
+- Use `cache_control` on the stable system prompt and tool prefix for Gemini,
+  Claude, and Nova models, where the catalogue advertises cache support.
+- Filter or label models through `/models/status` and `reliability` so the
+  picker does not present a model that is currently failing.
+
+### Pollinations-native tools
+
+The agent currently edits code; Pollinations can also produce the assets a
+project needs:
+
+- `generate_image`, `generate_video`, `generate_audio`, `generate_3d`,
+  `transcribe_audio`, and `embed` tools backed by the matching endpoints.
+- `upload_media` through `POST https://media.pollinations.ai/upload`, returning
+  a public URL the model can put in HTML, Markdown, or a diff.
+- Async media jobs (`Prefer: respond-async`, `/v1/jobs/{id}`) so long video
+  work reports progress through `tool_call_update` instead of blocking a turn.
+- A `deploy_site` tool for static previews at `<name>.pollinations.app`, gated
+  by the `machines` permission and an explicit user confirmation.
+
+### Catalogue compatibility
+
+Pollinations moved model IDs to `publisher/model` and keeps aliases for old
+names. Restoring a saved model should match canonical IDs and aliases, and the
+picker should show `publisher` rather than assuming the old `brand` field.
+Community and agent entries need the same treatment.
+
+### Hosted MCP presets
+
+Adding a hosted Pollinations MCP server currently means hand-writing its URL
+and bearer key. A `/mcp` command could install named presets from
+`GET https://gen.pollinations.ai/mcp` (Pollinations, Exa, FFmpeg, Packages,
+Research, Computer, Machines) and inject the current key without exposing it in
+the transcript. Machines would need an explicit permission prompt.
+
+### Input and backend modernization
+
+- Read `resource` and `resource_link` prompt blocks as PDFs or text instead of
+  flattening every resource to a text placeholder.
+- Accept video prompt blocks for models that advertise video input.
+- Evaluate the stateless Responses API for semantic reasoning, token usage, and
+  function-tool events that map more directly to ACP updates than Chat SSE.
 
 ### Multimodal prompt follow-ups
 

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-import type { ContentBlock } from "@agentclientprotocol/sdk";
+import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 import type { LlmContentPart, LlmMessage } from "./llm.js";
 import { renderSkillsIndex } from "./skills.js";
 import type { Skill } from "./skills.js";
@@ -142,6 +142,98 @@ export function historyContentBlocks(message: LlmMessage): ContentBlock[] {
       ? { type: "audio", data: part.input_audio.data, mimeType }
       : { type: "text", text: "[audio]" };
   });
+}
+
+/**
+ * Rebuilds replay updates for records written before the transcript existed.
+ *
+ * Newer sessions replay their saved transcript directly. This fallback keeps
+ * old records useful by recovering everything the model transcript still
+ * carries: messages, media, reasoning, and tool calls.
+ */
+export function historyReplayUpdates(history: LlmMessage[]): SessionUpdate[] {
+  const outputs = new Map<string, string>();
+  for (const message of history) {
+    if (
+      message.role === "tool" &&
+      typeof message.tool_call_id === "string" &&
+      typeof message.content === "string"
+    ) {
+      outputs.set(message.tool_call_id, message.content);
+    }
+  }
+
+  const updates: SessionUpdate[] = [];
+  let counter = 0;
+
+  for (const message of history) {
+    if (message.role === "user") {
+      const messageId = `replay_${(counter += 1)}`;
+      for (const content of historyContentBlocks(message)) {
+        updates.push({ sessionUpdate: "user_message_chunk", messageId, content });
+      }
+      continue;
+    }
+    if (message.role !== "assistant") continue;
+
+    const messageId = `replay_${(counter += 1)}`;
+    if (message.reasoning_content) {
+      updates.push({
+        sessionUpdate: "agent_thought_chunk",
+        messageId,
+        content: { type: "text", text: message.reasoning_content },
+      });
+    }
+    if (message.content) {
+      for (const content of historyContentBlocks(message)) {
+        updates.push({ sessionUpdate: "agent_message_chunk", messageId, content });
+      }
+    }
+
+    for (const call of message.tool_calls ?? []) {
+      const output = outputs.get(call.id);
+      updates.push({
+        sessionUpdate: "tool_call",
+        toolCallId: call.id,
+        title: `Call ${call.function.name}`,
+        name: call.function.name,
+        kind: "other",
+        status: "pending",
+        rawInput: toolCallInput(call.function.arguments),
+      });
+      updates.push({
+        sessionUpdate: "tool_call_update",
+        toolCallId: call.id,
+        status: output === undefined ? "failed" : "completed",
+        ...(output === undefined
+          ? {}
+          : {
+              content: [
+                {
+                  type: "content" as const,
+                  content: { type: "text" as const, text: output },
+                },
+              ],
+              rawOutput: output,
+            }),
+      });
+    }
+  }
+
+  return updates;
+}
+
+/** Tool arguments are model-authored JSON; replay only what parses as an object. */
+function toolCallInput(argumentsText: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(argumentsText);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // A malformed call is still worth showing; its input is simply empty.
+  }
+  return {};
 }
 
 /** Splits a `data:<mime>;base64,<payload>` URL, or returns `null` for anything else. */

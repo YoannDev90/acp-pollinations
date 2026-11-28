@@ -61,6 +61,66 @@ describe("createSessionStore", () => {
     expect(loaded).toEqual(original);
   });
 
+  it("round-trips a replayable transcript", async () => {
+    const store = createSessionStore(await withStoreDir());
+    const transcript: NonNullable<PersistedSession["transcript"]> = [
+      {
+        sessionUpdate: "user_message_chunk",
+        messageId: "msg_1",
+        content: { type: "text", text: "hello" },
+      },
+      {
+        sessionUpdate: "compaction_update",
+        compactionId: "cmp_1",
+        status: "completed",
+        summary: [{ type: "text", text: "summary" }],
+      },
+    ];
+
+    await store.save(record({ transcript }));
+    const loaded = await store.load("sess_abc123");
+
+    expect(loaded?.transcript).toEqual(transcript);
+  });
+
+  it("drops unusable transcript entries but keeps the session", async () => {
+    const dir = await withStoreDir();
+    const store = createSessionStore(dir);
+    await store.save(record());
+    const path = join(dir, "sess_abc123.json");
+    const parsed = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
+    const valid = {
+      sessionUpdate: "agent_message_chunk",
+      messageId: "msg_2",
+      content: { type: "text", text: "kept" },
+    };
+    await writeFile(
+      path,
+      JSON.stringify({
+        ...parsed,
+        transcript: [valid, 42, null, { sessionUpdate: "notice" }, { sessionUpdate: 7 }],
+      }),
+      "utf8",
+    );
+
+    const loaded = await createSessionStore(dir).load("sess_abc123");
+
+    expect(loaded?.history).toEqual(record().history);
+    expect(loaded?.transcript).toEqual([valid]);
+  });
+
+  it("treats a non-array transcript as absent", async () => {
+    const dir = await withStoreDir();
+    await createSessionStore(dir).save(record());
+    const path = join(dir, "sess_abc123.json");
+    const parsed = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
+    await writeFile(path, JSON.stringify({ ...parsed, transcript: "nope" }), "utf8");
+
+    const loaded = await createSessionStore(dir).load("sess_abc123");
+
+    expect(loaded?.transcript).toBeUndefined();
+  });
+
   it("restores a record from a fresh store, as a restarted process would", async () => {
     const dir = await withStoreDir();
     const original = record({ model: "a-picked-model" });

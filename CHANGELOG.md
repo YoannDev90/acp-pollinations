@@ -45,6 +45,11 @@ first time in 1.0.0.
   body in front of the request.
 - **MCP servers** over stdio, HTTP, and SSE, their tools merged into the
   picker and the permission flow.
+- **Full session replay** — each record keeps the replayable ACP transcript
+  beside the model context, so `session/load` restores messages, thoughts,
+  tool calls, plans, and compaction events in their original order, including
+  multimodal prompts and sessions that are still live. Records from older
+  versions fall back to reconstructing what their history still carries.
 - **Session persistence** under `$POLLINATIONS_HOME/sessions`, reloadable
   across restarts through `session/load` and `session/list`.
 - **Graceful shutdown**: SIGINT and SIGTERM abort in-flight turns, close MCP

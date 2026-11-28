@@ -1,3 +1,5 @@
+import type { SessionUpdate } from "@agentclientprotocol/sdk";
+
 import type { LlmMessage } from "../llm.js";
 import type { McpConnection, McpToolBinding } from "../mcp/index.js";
 import type { Skill } from "../skills.js";
@@ -8,6 +10,8 @@ export type SessionState = {
   cwd: string;
   roots: string[];
   history: LlmMessage[];
+  /** Conversation updates to replay on `session/load`, in receive order. */
+  transcript: SessionUpdate[];
   model: string;
   title?: string;
   reasoningLevel: string;
@@ -45,6 +49,7 @@ export function createSessionState(params: {
   /** Set from the client capabilities that opened this session. */
   supportsBooleanConfig?: boolean;
   history?: LlmMessage[];
+  transcript?: SessionUpdate[];
   skills?: Skill[];
 }): SessionState {
   return {
@@ -52,6 +57,7 @@ export function createSessionState(params: {
     cwd: params.cwd,
     roots: params.roots,
     history: params.history ?? [],
+    transcript: params.transcript ?? [],
     model: params.model,
     title: undefined,
     reasoningLevel: params.reasoningLevel ?? "medium",

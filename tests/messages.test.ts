@@ -4,6 +4,7 @@ import type { ContentBlock } from "@agentclientprotocol/sdk";
 
 import {
   historyContentBlocks,
+  historyReplayUpdates,
   promptToModelContent,
   promptToText,
   rebaseHistory,
@@ -74,6 +75,114 @@ describe("historyContentBlocks", () => {
     ).toEqual([
       { type: "text", text: "[image]" },
       { type: "text", text: "[audio]" },
+    ]);
+  });
+});
+
+describe("historyReplayUpdates", () => {
+  it("recovers messages, thoughts, and tool calls from an old transcript", () => {
+    const history: LlmMessage[] = [
+      { role: "system", content: "system prompt" },
+      { role: "user", content: "hello" },
+      { role: "tool", content: "orphan" },
+      { role: "tool", content: [{ type: "text", text: "array" }], tool_call_id: "call_array" },
+      {
+        role: "assistant",
+        content: null,
+        reasoning_content: "thinking",
+        tool_calls: [
+          {
+            id: "call_1",
+            type: "function",
+            function: { name: "bash", arguments: '{"command":"ls"}' },
+          },
+          {
+            id: "call_2",
+            type: "function",
+            function: { name: "bash", arguments: '["ls"]' },
+          },
+          {
+            id: "call_3",
+            type: "function",
+            function: { name: "bash", arguments: "not json" },
+          },
+          {
+            id: "call_4",
+            type: "function",
+            function: { name: "bash", arguments: "null" },
+          },
+        ],
+      },
+      { role: "tool", content: "file.ts", tool_call_id: "call_1" },
+      { role: "assistant", content: "done" },
+    ];
+
+    const updates = historyReplayUpdates(history);
+
+    expect(updates).toEqual([
+      {
+        sessionUpdate: "user_message_chunk",
+        messageId: "replay_1",
+        content: { type: "text", text: "hello" },
+      },
+      {
+        sessionUpdate: "agent_thought_chunk",
+        messageId: "replay_2",
+        content: { type: "text", text: "thinking" },
+      },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_1",
+        title: "Call bash",
+        name: "bash",
+        kind: "other",
+        status: "pending",
+        rawInput: { command: "ls" },
+      },
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call_1",
+        status: "completed",
+        content: [
+          { type: "content", content: { type: "text", text: "file.ts" } },
+        ],
+        rawOutput: "file.ts",
+      },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_2",
+        title: "Call bash",
+        name: "bash",
+        kind: "other",
+        status: "pending",
+        rawInput: {},
+      },
+      { sessionUpdate: "tool_call_update", toolCallId: "call_2", status: "failed" },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_3",
+        title: "Call bash",
+        name: "bash",
+        kind: "other",
+        status: "pending",
+        rawInput: {},
+      },
+      { sessionUpdate: "tool_call_update", toolCallId: "call_3", status: "failed" },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_4",
+        title: "Call bash",
+        name: "bash",
+        kind: "other",
+        status: "pending",
+        rawInput: {},
+      },
+      { sessionUpdate: "tool_call_update", toolCallId: "call_4", status: "failed" },
+      {
+        sessionUpdate: "agent_message_chunk",
+        messageId: "replay_3",
+        content: { type: "text", text: "done" },
+      },
     ]);
   });
 });

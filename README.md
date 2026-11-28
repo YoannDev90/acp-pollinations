@@ -158,10 +158,12 @@ automatic transcript summarisation for that session; it defaults to on unless
 ## Sessions
 
 Sessions persist to `$POLLINATIONS_HOME/sessions/<id>.json` (atomic
-write-then-rename, validated on read). `session/load` restores the context in
-front of the model and replays the transcript so the client can render it,
-including image and audio blocks from multimodal prompts. A corrupt media part
-degrades to a text placeholder rather than dropping the message.
+write-then-rename, validated on read). Each record keeps the model context and
+the replayable ACP transcript separately: `session/load` restores the context
+and replays messages, thoughts, tool calls, plans, and compaction events in the
+order the client first received them, including image and audio blocks from
+multimodal prompts. A corrupt media part degrades to a text placeholder rather
+than dropping the message.
 
 - `session/list` — paged (50 per page), filterable by workspace.
 - `session/delete` — aborts any turn in flight and removes the file.
