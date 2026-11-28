@@ -9,7 +9,8 @@ Legend: ✅ implemented, ❌ not implemented (optional in most cases).
 | Feature | Status | Notes |
 |---|---|---|
 | `initialize` / version negotiation | ✅ | `PROTOCOL_VERSION`, capability exchange |
-| `authenticate` | ❌ | by design: the API key lives on the machine |
+| `authenticate` | ✅ | reloads the key from the machine; no secret crosses ACP |
+| `logout` | ✅ | blocks new sessions until `authenticate` |
 | `session/new` | ✅ | `cwd`, `additionalDirectories`, `mcpServers` |
 | `session/load` | ✅ | restores history and replays it |
 | `session/resume` | ✅ | restores context without replay |
@@ -98,7 +99,7 @@ All built-in tools are confined to the session workspace root set (symlinks reso
 | Context usage + cost reporting | ✅ | `usage_update` |
 | Slash commands | ✅ | `/help` handled locally and advertised |
 | Elicitation | ❌ | not implemented |
-| Authentication methods | ❌ | by design: key lives on the machine |
+| Authentication methods | ✅ | one `pollinations-api-key` method; key stays local |
 | Additional workspace roots | ✅ | |
 | `session/close` / `session/resume` | ✅ | |
 

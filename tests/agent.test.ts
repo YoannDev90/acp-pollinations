@@ -6,7 +6,7 @@ import { PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import type { SessionConfigOption, SessionConfigSelectGroup, ClientSessionCapabilities, NewSessionRequest } from "@agentclientprotocol/sdk";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-import type { AgentConfig } from "../src/config.js";
+import type { AgentConfig, ResolveConfigOptions } from "../src/config.js";
 import { PollinationsLlm } from "../src/llm.js";
 import { SESSION_RECORD_VERSION } from "../src/sessions/index.js";
 import { createPollinationsAgent, promptToText } from "../src/agent/server.js";
@@ -112,6 +112,7 @@ async function withAgent(
 async function withUnopenedSession(
   overrides: Partial<AgentConfig>,
   op: (args: { cwd: string; harness: Harness }) => Promise<void>,
+  knobs: { settings?: ResolveConfigOptions } = {},
 ): Promise<void> {
   const server = await startFakeLlmServer([]);
   servers.push(server);
@@ -135,6 +136,7 @@ async function withUnopenedSession(
 
   const agent = createPollinationsAgent({
     config,
+    ...(knobs.settings ? { settings: knobs.settings } : {}),
     ...(config.apiKey
       ? { llm: new PollinationsLlm({ apiKey: config.apiKey, baseUrl: config.baseUrl, model: config.model }) }
       : {}),
@@ -957,30 +959,68 @@ describe("session setup validation", () => {
     });
   });
 
-  it("refuses session/new, load, and resume without an API key", async () => {
-    await withUnopenedSession({ apiKey: "" }, async ({ cwd, harness }) => {
-      // Without a key the agent must still answer — with a reason, not a crash.
-      await expect(
-        harness.ctx.request("session/new", { cwd, mcpServers: [] }),
-      ).rejects.toMatchObject({ code: -32000 });
+  it("refuses session/new, load, and resume before authentication", async () => {
+    const isolated: ResolveConfigOptions = {
+      env: {},
+      settingsFile: "/nonexistent/acp-auth-settings",
+      credentialsFile: "/nonexistent/acp-auth-credentials",
+    };
+    await withUnopenedSession(
+      { apiKey: "" },
+      async ({ cwd, harness }) => {
+        // Without a key the agent must still answer — with a reason, not a crash.
+        await expect(
+          harness.ctx.request("session/new", { cwd, mcpServers: [] }),
+        ).rejects.toMatchObject({ code: -32000 });
 
-      await expect(
-        harness.ctx.request("session/load", { sessionId: "sess_x", cwd, mcpServers: [] }),
-      ).rejects.toMatchObject({ code: -32000 });
+        await expect(
+          harness.ctx.request("session/load", { sessionId: "sess_x", cwd, mcpServers: [] }),
+        ).rejects.toMatchObject({ code: -32000 });
 
-      await expect(
-        harness.ctx.request("session/resume", { sessionId: "sess_x", cwd, mcpServers: [] }),
-      ).rejects.toMatchObject({ code: -32000 });
-    });
+        await expect(
+          harness.ctx.request("session/resume", { sessionId: "sess_x", cwd, mcpServers: [] }),
+        ).rejects.toMatchObject({ code: -32000 });
+
+        // Authentication itself reports the missing key rather than pretending.
+        await expect(
+          harness.ctx.request("authenticate", { methodId: "pollinations-api-key" }),
+        ).rejects.toMatchObject({ code: -32000 });
+      },
+      { settings: isolated },
+    );
   });
 
-  it("answers authenticate with an empty result", async () => {
-    await withUnopenedSession({}, async ({ harness }) => {
-      // The key comes from the environment, so the ACP auth flow is a no-op
-      // that exists to be answerable rather than an unknown method.
-      const response = await harness.ctx.request("authenticate", { methodId: "pollinations" });
-      expect(response).toEqual({});
-    });
+  it("advertises its auth method and re-authenticates after logout", async () => {
+    await withUnopenedSession(
+      { apiKey: "" },
+      async ({ cwd, harness }) => {
+        expect(
+          harness.initializeResponse.authMethods?.map((method) => method.id),
+        ).toContain("pollinations-api-key");
+        expect(harness.initializeResponse.agentCapabilities?.auth?.logout).toEqual({});
+
+        // The agent only accepts a method it advertised.
+        await expect(
+          harness.ctx.request("authenticate", { methodId: "unknown" }),
+        ).rejects.toMatchObject({ code: -32602 });
+
+        // The key is read from the machine, never supplied over ACP.
+        await expect(
+          harness.ctx.request("authenticate", { methodId: "pollinations-api-key" }),
+        ).resolves.toEqual({});
+
+        const opened = await harness.ctx.request("session/new", { cwd, mcpServers: [] });
+        expect(opened.sessionId).toMatch(/^sess_/);
+
+        await expect(harness.ctx.request("logout", {})).resolves.toEqual({});
+
+        // ACP requires new sessions to authenticate again after logout.
+        await expect(
+          harness.ctx.request("session/new", { cwd, mcpServers: [] }),
+        ).rejects.toMatchObject({ code: -32000 });
+      },
+      { settings: { env: { POLLINATIONS_API_KEY: "sk_live" } } },
+    );
   });
 });
 

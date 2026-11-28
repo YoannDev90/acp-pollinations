@@ -23,6 +23,7 @@ import {
   MODE_VALUES,
   REASONING_VALUES,
   describeSettings,
+  resolveApiKey,
   resolveSessionDefaults,
 } from "../config.js";
 import { ensureSettingsFile, openSettingsFile } from "../settings-file.js";
@@ -84,6 +85,15 @@ export { promptToText } from "../messages.js";
 
 /** Config option id for the reasoning/thought-level selector. */
 const REASONING_CONFIG_ID = "reasoning";
+
+/**
+ * The single ACP authentication method this agent advertises.
+ *
+ * Typed as an `agent` method (the ACP default): the client asks the agent to
+ * authenticate, and the agent reloads the key from the machine. The secret
+ * never crosses the ACP connection.
+ */
+const AUTH_METHOD_ID = "pollinations-api-key";
 
 /**
  * How long `shutdown()` waits for an aborted turn to unwind before writing
@@ -207,7 +217,9 @@ export function createPollinationsAgent(
   // The LLM client requires a key, but `session/new` rejects before any request
   // is made when one is missing, so the agent can still answer `initialize` and
   // report a useful error instead of dying at startup.
-  const llm: PollinationsLlm | null =
+  // Rebuilt by `authenticate` when the key was missing at startup; `logout`
+  // keeps it so already-running sessions are not cut off mid-turn.
+  let llm: PollinationsLlm | null =
     options.llm ??
     (config.apiKey
       ? new PollinationsLlm({
@@ -218,6 +230,9 @@ export function createPollinationsAgent(
       : null);
 
   const sessions = new Map<string, SessionState>();
+  // Starts false when the key is missing so `session/new` reports the same
+  // auth-required error until the client calls `authenticate`.
+  let authenticated = Boolean(config.apiKey);
   const clientCapabilities = new Map<string, ClientCapabilities | null>();
   const store = createSessionStore(config.sessionsDir);
 
@@ -637,11 +652,20 @@ export function createPollinationsAgent(
     return {
       protocolVersion: PROTOCOL_VERSION,
       agentCapabilities: {
+        auth: { logout: {} },
         loadSession: true,
         promptCapabilities: { embeddedContext: true },
         mcpCapabilities: { http: true, sse: true },
         sessionCapabilities: { list: {}, delete: {}, close: {}, resume: {} },
       },
+      authMethods: [
+        {
+          id: AUTH_METHOD_ID,
+          name: "Pollinations API key",
+          description:
+            "Reload the key from POLLINATIONS_API_KEY, the settings file, or `polli auth login`.",
+        },
+      ],
       agentInfo: {
         name: AGENT_NAME,
         title: AGENT_TITLE,
@@ -650,8 +674,48 @@ export function createPollinationsAgent(
     };
   });
 
-  // The API key comes from the environment, not from an ACP auth flow.
-  app.onRequest(methods.agent.authenticate, () => ({}));
+  // The key is reloaded from the machine, never accepted over the wire: an ACP
+  // client cannot hand the agent a secret, and a prompt-injected turn cannot
+  // replace it either.
+  app.onRequest(methods.agent.authenticate, async (ctx) => {
+    if (ctx.params.methodId !== AUTH_METHOD_ID) {
+      throw RequestError.invalidParams(
+        { methodId: ctx.params.methodId },
+        `Unknown authentication method "${ctx.params.methodId}".`,
+      );
+    }
+
+    const apiKey = await resolveApiKey(options.settings);
+    if (!apiKey) {
+      throw new RequestError(
+        -32000,
+        "No Pollinations API key found. Set POLLINATIONS_API_KEY, add `api_key` to the settings file, or run `polli auth login`.",
+      );
+    }
+
+    config.apiKey = apiKey;
+    // An injected client (tests, embedding) keeps working with its own
+    // transport; only a keyless agent has to build the real client now.
+    if (!options.llm) {
+      llm = new PollinationsLlm({
+        apiKey,
+        baseUrl: config.baseUrl,
+        model: config.model,
+      });
+    }
+    authenticated = true;
+    process.stderr.write(`${AGENT_TITLE}: authenticated method=${AUTH_METHOD_ID}\n`);
+    return {};
+  });
+
+  app.onRequest(methods.agent.logout, () => {
+    // Existing sessions keep the client they were opened with; ACP only
+    // requires *new* sessions to authenticate again.
+    authenticated = false;
+    config.apiKey = "";
+    process.stderr.write(`${AGENT_TITLE}: logged out\n`);
+    return {};
+  });
 
   app.onRequest(methods.agent.session.new, async (ctx) => {
     const { cwd } = ctx.params;
@@ -667,7 +731,7 @@ export function createPollinationsAgent(
         "`cwd` must be an absolute path",
       );
     }
-    if (!config.apiKey) {
+    if (!authenticated) {
       throw new RequestError(
         -32000,
         "No Pollinations API key configured. Set POLLINATIONS_API_KEY or run `polli auth login`.",
@@ -766,7 +830,7 @@ export function createPollinationsAgent(
         "`cwd` must be an absolute path",
       );
     }
-    if (!config.apiKey) {
+    if (!authenticated) {
       throw new RequestError(
         -32000,
         "No Pollinations API key configured. Set POLLINATIONS_API_KEY or run `polli auth login`.",
@@ -881,7 +945,7 @@ export function createPollinationsAgent(
         "`cwd` must be an absolute path",
       );
     }
-    if (!config.apiKey) {
+    if (!authenticated) {
       throw new RequestError(
         -32000,
         "No Pollinations API key configured. Set POLLINATIONS_API_KEY or run `polli auth login`.",

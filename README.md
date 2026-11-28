@@ -93,6 +93,12 @@ No key at startup is not fatal: `initialize` and session setup still answer so
 the client reports a useful error instead of a dead process. `session/new`
 fails with `-32000` until a key is configured.
 
+ACP clients can also drive this flow: the agent advertises one
+`pollinations-api-key` authentication method. `authenticate` re-reads the
+sources above and enables new sessions; `logout` clears the in-memory key and
+blocks new sessions until `authenticate` runs again. The secret is never sent
+over the ACP connection.
+
 ## Configuration
 
 Configuration is read from environment variables first, then from an editable
