@@ -1,8 +1,15 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { glob, open, readFile, readdir, stat, writeFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
-import type { AgentContext, ClientCapabilities, ToolKind } from "@agentclientprotocol/sdk";
+import type {
+  AgentContext,
+  ClientCapabilities,
+  CreateElicitationRequest,
+  ElicitationSchema,
+  ToolKind,
+} from "@agentclientprotocol/sdk";
 import { methods } from "@agentclientprotocol/sdk";
 
 import type { LlmToolDefinition } from "../llm.js";
@@ -32,6 +39,7 @@ export type ToolName =
   | "grep"
   | "list_skills"
   | "read_skill"
+  | "ask_user"
   | "bash";
 
 /** A place in a file the client can open, to follow what the agent did. */
@@ -269,6 +277,32 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       },
     },
   },
+  ask_user: {
+    kind: "other",
+    mutating: false,
+    title: (input) => `Ask ${truncate(argText(input.message, "the user"), 80)}`,
+    function: {
+      name: "ask_user",
+      description:
+        "Ask the user a structured question through the ACP client. Use it for a genuinely ambiguous choice instead of guessing. `fields` is a flat JSON Schema `properties` object with primitive types. Set `url` to ask the client to open an HTTPS page for an out-of-band step.",
+      parameters: {
+        type: "object",
+        properties: {
+          message: { type: "string", description: "Question or instruction shown to the user" },
+          fields: {
+            type: "object",
+            description:
+              "Flat JSON Schema properties, e.g. {\"strategy\":{\"type\":\"string\",\"enum\":[\"a\",\"b\"]}}",
+          },
+          url: {
+            type: "string",
+            description: "HTTP(S) URL for URL-mode elicitation instead of a form",
+          },
+        },
+        required: ["message"],
+      },
+    },
+  },
   bash: {
     kind: "execute",
     mutating: true,
@@ -360,6 +394,8 @@ export async function executeTool(
         return listSkillsTool(ctx);
       case "read_skill":
         return await readSkillTool(input, ctx);
+      case "ask_user":
+        return await askUserTool(input, ctx);
       case "bash":
         return await bashTool(input, ctx);
       default:
@@ -800,6 +836,131 @@ export function globToRegExp(pattern: string): RegExp {
  * ------------------------------------------------------------------ */
 
 const BASH_TIMEOUT_MS = 120_000;
+
+/**
+ * Asks the user through ACP elicitation.
+ *
+ * Form mode is the default. URL mode is an out-of-band hand-off: the client
+ * shows the target and asks for consent, and the agent never sees credentials
+ * or page content. ACP lets the agent decide when a URL elicitation is done;
+ * this agent marks it complete once the client has accepted the hand-off,
+ * because it cannot observe the external flow.
+ */
+async function askUserTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const message = typeof input.message === "string" ? input.message.trim() : "";
+  if (!message) throw new ToolError("A non-empty `message` is required");
+
+  const capabilities = ctx.clientCapabilities?.elicitation;
+  const url = input.url === undefined ? undefined : urlFrom(input.url);
+
+  if (url !== undefined) {
+    if (!capabilities?.url) {
+      throw new ToolError(
+        "This client does not support URL elicitation; ask the user in plain text instead.",
+      );
+    }
+
+    const elicitationId = `elicit_${randomBytes(8).toString("hex")}`;
+    const request: CreateElicitationRequest = {
+      sessionId: ctx.sessionId,
+      mode: "url",
+      elicitationId,
+      url,
+      message,
+    };
+    const response = await ctx.client.request(methods.client.elicitation.create, request, {
+      cancellationSignal: ctx.signal,
+    });
+
+    if (response.action === "decline") return { output: "The user declined to open the URL." };
+    if (response.action === "cancel") return { output: "The user cancelled the request." };
+    if (response.action !== "accept") {
+      return { output: `Unsupported elicitation action: ${response.action}`, isError: true };
+    }
+
+    try {
+      await ctx.client.notify(methods.client.elicitation.complete, { elicitationId });
+    } catch {
+      // The consent already happened; a client that vanished cannot be told.
+    }
+    return { output: `The user consented to open ${url}.` };
+  }
+
+  if (!capabilities?.form) {
+    throw new ToolError(
+      "This client does not support form elicitation; ask the user in plain text instead.",
+    );
+  }
+
+  const fields = elicitationFields(input.fields);
+  const requestedSchema = {
+    type: "object",
+    properties: fields ?? {
+      answer: { type: "string", title: "Answer" },
+    },
+    ...(fields ? {} : { required: ["answer"] }),
+  } as ElicitationSchema;
+
+  const response = await ctx.client.request(
+    methods.client.elicitation.create,
+    {
+      sessionId: ctx.sessionId,
+      mode: "form",
+      message,
+      requestedSchema,
+    },
+    { cancellationSignal: ctx.signal },
+  );
+
+  if (response.action === "decline") return { output: "The user declined to answer." };
+  if (response.action === "cancel") return { output: "The user cancelled the question." };
+  if (response.action !== "accept") {
+    return { output: `Unsupported elicitation action: ${response.action}`, isError: true };
+  }
+  return { output: `The user submitted:\n${JSON.stringify(response.content ?? {}, null, 2)}` };
+}
+
+/** Validates the flat, primitive-only property map ACP form mode accepts. */
+function elicitationFields(value: unknown): Record<string, unknown> | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new ToolError("`fields` must be an object mapping field names to JSON Schemas");
+  }
+
+  const primitiveTypes = new Set(["string", "number", "integer", "boolean", "array"]);
+  for (const [name, schema] of Object.entries(value)) {
+    if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
+      throw new ToolError(`Field "${name}" must be a JSON Schema object`);
+    }
+    const type = (schema as { type?: unknown }).type;
+    if (typeof type !== "string" || !primitiveTypes.has(type)) {
+      throw new ToolError(
+        `Field "${name}" must use a primitive JSON Schema type (string, number, integer, boolean, array)`,
+      );
+    }
+  }
+  return value as Record<string, unknown>;
+}
+
+/** Accepts only absolute HTTP(S) URLs; other schemes are not a user consent flow. */
+function urlFrom(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new ToolError("`url` must be a non-empty HTTP(S) URL");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new ToolError("`url` must be an absolute URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ToolError("`url` must use http or https");
+  }
+  return parsed.toString();
+}
 
 async function bashTool(
   input: Record<string, unknown>,

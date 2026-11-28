@@ -2,7 +2,7 @@ import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import type { AgentContext } from "@agentclientprotocol/sdk";
+import type { AgentContext, CreateElicitationResponse } from "@agentclientprotocol/sdk";
 
 import { LLM_TOOLS, TOOL_DEFINITIONS, executeTool, globToRegExp } from "../src/tools/index.js";
 import type { ToolContext, ToolExecutionResult } from "../src/tools/index.js";
@@ -1116,6 +1116,146 @@ describe("executeTool", () => {
         /Could not read skill "gone"/,
       );
     });
+  });
+});
+
+describe("ask_user", () => {
+  type ElicitationCall = { method: string; params: Record<string, unknown> };
+
+  function elicitationClient(response: CreateElicitationResponse): {
+    client: AgentContext;
+    calls: ElicitationCall[];
+  } {
+    const calls: ElicitationCall[] = [];
+    const client = {
+      request: async (method: string, params: Record<string, unknown>) => {
+        calls.push({ method, params });
+        return response;
+      },
+      notify: async (method: string, params: Record<string, unknown>) => {
+        calls.push({ method, params });
+      },
+    } as unknown as AgentContext;
+    return { client, calls };
+  }
+
+  it("sends a form elicitation and returns the submitted values", async () => {
+    const { client, calls } = elicitationClient({
+      action: "accept",
+      content: { strategy: "a" },
+    });
+    const { context } = await makeWorkspace({
+      client,
+      clientCapabilities: { elicitation: { form: {} } },
+    });
+
+    const result = await executeTool(
+      "ask_user",
+      {
+        message: "Pick one",
+        fields: { strategy: { type: "string", enum: ["a", "b"] } },
+      },
+      context,
+    );
+
+    expectSuccess(result);
+    expect(result.output).toContain('"strategy": "a"');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.method).toBe("elicitation/create");
+    expect(calls[0]?.params).toMatchObject({
+      sessionId: "sess_test",
+      mode: "form",
+      message: "Pick one",
+    });
+    expect(calls[0]?.params.requestedSchema).toMatchObject({
+      type: "object",
+      properties: { strategy: { type: "string", enum: ["a", "b"] } },
+    });
+  });
+
+  it("reports a declined form without failing the turn", async () => {
+    const { client } = elicitationClient({ action: "decline" });
+    const { context } = await makeWorkspace({
+      client,
+      clientCapabilities: { elicitation: { form: {} } },
+    });
+
+    const result = await executeTool("ask_user", { message: "Pick one" }, context);
+
+    expectSuccess(result);
+    expect(result.output).toMatch(/declined/);
+  });
+
+  it("completes a URL elicitation after the client accepts it", async () => {
+    const { client, calls } = elicitationClient({ action: "accept" });
+    const { context } = await makeWorkspace({
+      client,
+      clientCapabilities: { elicitation: { url: {} } },
+    });
+
+    const result = await executeTool(
+      "ask_user",
+      { message: "Authorize the app", url: "https://example.com/connect" },
+      context,
+    );
+
+    expectSuccess(result);
+    expect(result.output).toContain("https://example.com/connect");
+    expect(calls.map((call) => call.method)).toEqual([
+      "elicitation/create",
+      "elicitation/complete",
+    ]);
+    expect(calls[0]?.params).toMatchObject({
+      mode: "url",
+      url: "https://example.com/connect",
+    });
+    expect(calls[1]?.params).toEqual({
+      elicitationId: calls[0]?.params.elicitationId,
+    });
+  });
+
+  it("falls back when the client does not advertise elicitation", async () => {
+    const { client } = elicitationClient({ action: "accept" });
+    const { context } = await makeWorkspace({ client, clientCapabilities: null });
+
+    await expectFailure(
+      executeTool("ask_user", { message: "Pick one" }, context),
+      /does not support form elicitation/,
+    );
+  });
+
+  it("does not downgrade URL mode to a form", async () => {
+    const { client } = elicitationClient({ action: "accept" });
+    const { context } = await makeWorkspace({
+      client,
+      clientCapabilities: { elicitation: { form: {} } },
+    });
+
+    await expectFailure(
+      executeTool("ask_user", { message: "Open it", url: "https://example.com" }, context),
+      /does not support URL elicitation/,
+    );
+  });
+
+  it("rejects non-primitive form fields and unsafe URLs", async () => {
+    const { client } = elicitationClient({ action: "accept" });
+    const { context } = await makeWorkspace({
+      client,
+      clientCapabilities: { elicitation: { form: {}, url: {} } },
+    });
+
+    await expectFailure(
+      executeTool(
+        "ask_user",
+        { message: "Pick", fields: { nested: { type: "object" } } },
+        context,
+      ),
+      /primitive JSON Schema type/,
+    );
+    await expectFailure(
+      executeTool("ask_user", { message: "Open", url: "file:///etc/passwd" }, context),
+      /http or https/,
+    );
   });
 });
 

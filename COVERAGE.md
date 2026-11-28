@@ -60,6 +60,9 @@ Legend: ✅ implemented, ❌ not implemented (optional in most cases).
 | `list_dir` | ✅ | read | no |
 | `glob` | ✅ | search | no |
 | `grep` | ✅ | search | no |
+| `list_skills` | ✅ | read | no |
+| `read_skill` | ✅ | read | no |
+| `ask_user` | ✅ | other | no |
 | `bash` | ✅ | execute | yes |
 
 All built-in tools are confined to the session workspace root set (symlinks resolved).
@@ -72,6 +75,7 @@ All built-in tools are confined to the session workspace root set (symlinks reso
 | `terminal/*` | ✅ | falls back to local spawn |
 | `session.compaction` | ✅ | gates compaction lifecycle updates |
 | `session.notices` | ✅ | gates notice updates |
+| `elicitation.form` / `elicitation.url` | ✅ | `ask_user`; no mode downgrade |
 
 ## Permissions
 
@@ -98,7 +102,7 @@ All built-in tools are confined to the session workspace root set (symlinks reso
 | Session listing / deletion | ✅ | |
 | Context usage + cost reporting | ✅ | `usage_update` |
 | Slash commands | ✅ | `/help` handled locally and advertised |
-| Elicitation | ❌ | not implemented |
+| Elicitation | ✅ | `ask_user` tool; form and URL modes |
 | Authentication methods | ✅ | one `pollinations-api-key` method; key stays local |
 | Additional workspace roots | ✅ | |
 | `session/close` / `session/resume` | ✅ | |

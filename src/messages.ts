@@ -43,6 +43,7 @@ export function systemMessage(cwd: string, skills: readonly Skill[] = []): LlmMe
       "- Explore before you edit: list the directory or read a file instead of guessing its contents.",
       "- Prefer `edit_file` for small changes and `write_file` for new or fully rewritten files.",
       "- Use `bash` to build, lint, and test; check the exit code before claiming success.",
+      "- Use `ask_user` for a genuinely ambiguous choice when the client supports elicitation.",
       "- Keep answers short and in the user's language. Use Markdown for anything longer than two sentences.",
       "- Never invent file paths, APIs, or results you did not observe.",
       ...(skillIndex ? ["", skillIndex] : []),

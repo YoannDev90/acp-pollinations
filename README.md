@@ -169,6 +169,7 @@ All tools run inside the session workspace root set:
 | `bash`        | execute | yes      |
 | `list_skills` | read    | no       |
 | `read_skill`  | read    | no       |
+| `ask_user`    | other   | no       |
 
 Mutating tools raise `session/request_permission` in `ask` mode. Read-only tools
 run without prompting. Plan mode disables mutations entirely.
