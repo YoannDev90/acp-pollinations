@@ -11,7 +11,7 @@ Legend: ✅ implemented, ❌ not implemented (optional in most cases).
 | `initialize` / version negotiation | ✅ | `PROTOCOL_VERSION`, capability exchange |
 | `authenticate` | ✅ | reloads the key from the machine; no secret crosses ACP |
 | `logout` | ✅ | blocks new sessions until `authenticate` |
-| Terminal auth method | ✅ | offered only to clients advertising `auth.terminal` |
+| Terminal auth method | ✅ | native device login, offered only to clients advertising `auth.terminal` |
 | `session/new` | ✅ | `cwd`, `additionalDirectories`, `mcpServers` |
 | `session/load` | ✅ | restores history and replays messages, thoughts, tool calls, plans, and compaction events |
 | `session/resume` | ✅ | restores context without replay |
@@ -28,7 +28,7 @@ Legend: ✅ implemented, ❌ not implemented (optional in most cases).
 |---|---|---|
 | `session/set_mode` | ✅ | Build / Plan / Ask; Plan disables mutations |
 | `session/set_config_option` | ✅ | model, reasoning, auto-compaction |
-| Model picker (`configOptions`) | ✅ | grouped by origin and billing tier |
+| Model picker (`configOptions`) | ✅ | grouped by origin and billing tier; canonical ids and aliases |
 | Reasoning selector | ✅ | `thought_level` category |
 | Auto-compaction toggle | ✅ | `boolean`; only when the client advertises support |
 | `config_option_update` notification | ✅ | sent on every change |
@@ -106,7 +106,12 @@ File and shell tools are confined to the session workspace root set (symlinks re
 | Session persistence | ✅ | atomic writes, validated on read |
 | Session listing / deletion | ✅ | |
 | Context usage + cost reporting | ✅ | `usage_update` |
-| Slash commands | ✅ | `/help` handled locally and advertised |
+| Account balance and usage | ✅ | `/usage` reads `/account/balance`, `/account/usage`, and `/account/key/usage` |
+| Native BYOP device login | ✅ | `--login`; app-key attribution, atomic `0600` credentials |
+| Model fallback chains | ✅ | up to four compatible models per request |
+| Prompt caching | ✅ | `cache_control` on the stable system prefix when supported |
+| `402` budget errors | ✅ | Pollinations error code plus actionable guidance |
+| Slash commands | ✅ | `/help`, `/usage`, and the rest handled locally and advertised |
 | Elicitation | ✅ | `ask_user` tool; form and URL modes |
 | Authentication methods | ✅ | `pollinations-api-key`, plus terminal login on request; key stays local |
 | Additional workspace roots | ✅ | `sessionCapabilities.additionalDirectories` advertised |

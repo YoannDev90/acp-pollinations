@@ -1,34 +1,33 @@
 # Feature roadmap
 
-## Priority candidates
+## Delivered
 
 ### Pollinations Pay onboarding
 
-`polli auth login` is the current path to a user key. A native device flow would
-remove that dependency and fit an editor-launched agent better:
-
-- Request a device code from `/api/device/code`, show
-  `verification_uri_complete` and `user_code`, then poll `/api/device/token`.
-- Send an optional App Key (`pk_...`) as `client_id` to attribute traffic and
-  support developer earnings.
-- Request only the scopes the agent needs (`profile` and `usage`); generation
-  needs no scope. Keep `keys` and `machines` out of the default consent.
-- Store the returned `sk_...` in the existing protected credential store, show
-  its budget and expiry with `/status`, and start a fresh flow after a `401`.
-- Read `/api/device/userinfo` for the account name and `/account/balance` for
-  the remaining budget.
+- Native `--login` device flow against `/api/device/code` and
+  `/api/device/token`, with `verification_uri_complete` and `user_code` shown
+  in the terminal.
+- Publishable App Key (`pk_...`) sent as `client_id` for attribution, with
+  `POLLINATIONS_APP_KEY=none` to opt out.
+- Default scopes are `profile` and `usage`; `keys` and `machines` stay out of
+  the consent request.
+- The returned `sk_...` is stored atomically in `credentials.json` with mode
+  `0600` and never crosses ACP.
 
 ### Account-aware cost controls
 
-- Add `/usage` for `/account/usage`, `/account/key/usage`, and `/account/balance`.
-- Warn through `notice` before the key budget or balance is exhausted; explain
-  `402` responses with the exact Pollinations error code.
-- Add caller-selected model fallback chains (up to four compatible models) to
-  survive an unhealthy upstream without changing the ACP model picker.
-- Use `cache_control` on the stable system prompt and tool prefix for Gemini,
-  Claude, and Nova models, where the catalogue advertises cache support.
-- Filter or label models through `/models/status` and `reliability` so the
-  picker does not present a model that is currently failing.
+- `/usage` covers `/account/balance`, `/account/usage`, and
+  `/account/key/usage`, including the key's own budget.
+- `402` responses name `INSUFFICIENT_BALANCE`, `KEY_BUDGET_EXHAUSTED`, or
+  `QUEST_POLLEN_ONLY` and suggest a remedy.
+- Caller-selected fallback chains send the primary plus up to three compatible
+  models without changing the ACP picker.
+- Ephemeral `cache_control` on the stable system prompt for supported Claude,
+  Gemini Flash-Lite, and Nova models, with a retry when a provider refuses it.
+- Saved model ids resolve canonical names and catalogue aliases; the picker
+  shows the publisher when the catalogue provides one.
+
+## Priority candidates
 
 ### Pollinations-native tools
 
@@ -43,13 +42,6 @@ project needs:
   work reports progress through `tool_call_update` instead of blocking a turn.
 - A `deploy_site` tool for static previews at `<name>.pollinations.app`, gated
   by the `machines` permission and an explicit user confirmation.
-
-### Catalogue compatibility
-
-Pollinations moved model IDs to `publisher/model` and keeps aliases for old
-names. Restoring a saved model should match canonical IDs and aliases, and the
-picker should show `publisher` rather than assuming the old `brand` field.
-Community and agent entries need the same treatment.
 
 ### Hosted MCP presets
 

@@ -12,6 +12,26 @@ import {
 /** Default Pollinations API base URL (OpenAI-compatible). */
 export const DEFAULT_BASE_URL = "https://gen.pollinations.ai";
 
+/** Default account/authorization host used by the native device login. */
+export const DEFAULT_AUTH_BASE_URL = "https://enter.pollinations.ai";
+
+/**
+ * Publishable App Key shipped with the agent.
+ *
+ * A `pk_` key is public: it only attributes BYOP consent screens and traffic.
+ * Users can override it, or set `POLLINATIONS_APP_KEY=none` to opt out.
+ */
+export const DEFAULT_APP_KEY = "pk_SensSW4pQOlUvr10";
+
+/** Scopes requested by the device flow; generation itself needs none. */
+export const DEFAULT_AUTH_SCOPE = "profile usage";
+
+/** How prompt-cache markers are selected. */
+export type PromptCachingMode = "auto" | "off" | "on";
+
+/** Accepted values for {@link AgentConfig.promptCaching}. */
+export const PROMPT_CACHING_VALUES: readonly PromptCachingMode[] = ["auto", "off", "on"];
+
 /** Default coding model. Open to everyone, metered in pollen; supports tools. */
 export const DEFAULT_MODEL = "z-ai/glm-5.3-flash";
 
@@ -45,6 +65,21 @@ export type AgentConfig = {
   baseUrl: string;
   /** Model ID used for every request in a session. */
   model: string;
+  /**
+   * Additional compatible models tried by Pollinations when the primary
+   * model hits a retryable upstream failure. At most three entries.
+   */
+  modelFallbacks?: string[];
+  /** How stable-prefix prompt caching is selected; `auto` by default. */
+  promptCaching?: PromptCachingMode;
+  /** Account/authorization host for the native device login. */
+  authBaseUrl?: string;
+  /** Publishable App Key sent as the device-flow `client_id`. */
+  appKey?: string;
+  /** Scopes requested during the device flow. */
+  authScope?: string;
+  /** Credentials file written by the native device login. */
+  credentialsFile?: string;
   /** Maximum number of model requests within one prompt turn. */
   maxTurnRequests: number;
   /**
@@ -152,10 +187,10 @@ async function settingsRecord(
 /**
  * Reads a Pollinations API key.
  *
- * Order: `POLLINATIONS_API_KEY`, then the config file, then the `polli auth
- * login` credentials file. Returns an empty string when no source yields a
- * key, so callers can decide how to report the problem — the agent starts
- * without one and fails at `session/new`, rather than dying at boot.
+ * Order: `POLLINATIONS_API_KEY`, then the config file, then the native login's
+ * credentials file. Returns an empty string when no source yields a key, so
+ * callers can decide how to report the problem — the agent starts without one
+ * and fails at `session/new`, rather than dying at boot.
  */
 export async function resolveApiKey(
   options: ResolveConfigOptions = {},
@@ -275,6 +310,70 @@ function mcpServersOption(
   return servers.length > 0 ? servers : undefined;
 }
 
+/**
+ * A comma-separated model list, with duplicates and blanks removed.
+ *
+ * The API accepts at most four ids in one request, so the caller keeps three
+ * fallbacks after the primary.
+ */
+function modelListOption(
+  env: NodeJS.ProcessEnv,
+  configFile: Record<string, unknown>,
+): string[] | undefined {
+  const fromEnv = env.POLLINATIONS_MODEL_FALLBACKS;
+  const raw =
+    fromEnv !== undefined
+      ? fromEnv
+      : scalarOption(configFile.model_fallbacks, configFile.modelFallbacks);
+  if (raw === undefined) return undefined;
+
+  const seen = new Set<string>();
+  const models: string[] = [];
+  for (const entry of raw.split(",")) {
+    const id = entry.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    models.push(id);
+    if (models.length === 3) break;
+  }
+  return models;
+}
+
+/** The publishable App Key, with an explicit `none` opt-out. */
+function appKeyOption(
+  env: NodeJS.ProcessEnv,
+  configFile: Record<string, unknown>,
+): string | undefined {
+  const raw =
+    env.POLLINATIONS_APP_KEY ??
+    scalarOption(configFile.app_key, configFile.appKey);
+  if (raw === undefined) return DEFAULT_APP_KEY;
+
+  const value = raw.trim();
+  if (!value || value === "none" || value === "off") return undefined;
+  return value;
+}
+
+/** A configured auth string, falling back to its default. */
+function authStringOption(
+  env: NodeJS.ProcessEnv,
+  configFile: Record<string, unknown>,
+  envName: string,
+  keys: readonly string[],
+  fallback: string,
+): string {
+  const raw =
+    env[envName] ??
+    scalarOption(...keys.map((key) => configFile[key]));
+  return raw?.trim() || fallback;
+}
+
+/** A known prompt-caching mode, or `auto` when the configured value is not one. */
+function pickPromptCaching(value: string): PromptCachingMode {
+  for (const mode of PROMPT_CACHING_VALUES) if (mode === value) return mode;
+  return "auto";
+}
+
 /** Pure resolution of environment-driven fields, given an already-resolved key. */
 export function resolveEnvConfig(
   env: NodeJS.ProcessEnv,
@@ -331,6 +430,28 @@ export function resolveEnvConfig(
     (typeof configFile.baseUrl === "string" ? configFile.baseUrl.trim() : "") ||
     DEFAULT_BASE_URL;
 
+  const modelFallbacks = modelListOption(env, configFile);
+  const promptCaching = pickPromptCaching(
+    env.POLLINATIONS_PROMPT_CACHING?.trim() ||
+      scalarOption(configFile.prompt_caching, configFile.promptCaching) ||
+      "",
+  );
+  const authBaseUrl = authStringOption(
+    env,
+    configFile,
+    "POLLINATIONS_AUTH_BASE_URL",
+    ["auth_base_url", "authBaseUrl"],
+    DEFAULT_AUTH_BASE_URL,
+  );
+  const appKey = appKeyOption(env, configFile);
+  const authScope = authStringOption(
+    env,
+    configFile,
+    "POLLINATIONS_AUTH_SCOPE",
+    ["auth_scope", "authScope"],
+    DEFAULT_AUTH_SCOPE,
+  );
+
   const model =
     env.POLLINATIONS_MODEL?.trim() ||
     (typeof configFile.model === "string" ? configFile.model.trim() : "") ||
@@ -340,6 +461,12 @@ export function resolveEnvConfig(
     apiKey,
     baseUrl: stripTrailingSlashes(baseUrl),
     model,
+    ...(modelFallbacks !== undefined ? { modelFallbacks } : {}),
+    promptCaching,
+    authBaseUrl: stripTrailingSlashes(authBaseUrl),
+    ...(appKey !== undefined ? { appKey } : {}),
+    authScope,
+    credentialsFile: join(home, "credentials.json"),
     maxTurnRequests:
       Number.isFinite(maxTurnRequests) && maxTurnRequests >= 0
         ? maxTurnRequests
@@ -373,6 +500,8 @@ export async function resolveConfig(
 
   process.stderr.write(
     `Pollinations: config baseUrl=${config.baseUrl} model=${config.model} ` +
+      `fallbacks=${config.modelFallbacks?.length ?? 0} promptCaching=${config.promptCaching} ` +
+      `authBaseUrl=${config.authBaseUrl} appKey=${config.appKey ? "configured" : "none"} ` +
       `maxTurnRequests=${config.maxTurnRequests} compactionThreshold=${config.compactionThresholdTokens} ` +
       `permissionMode=${config.permissionMode} sessionsDir=${config.sessionsDir} ` +
       `defaultMode=${config.defaultMode} defaultReasoning=${config.defaultReasoning} ` +
@@ -480,6 +609,41 @@ export async function describeSettings(
       value: config.baseUrl,
       variable: "POLLINATIONS_BASE_URL",
       keys: ["base_url", "baseUrl"],
+    },
+    {
+      label: "model_fallbacks",
+      value: config.modelFallbacks?.length
+        ? config.modelFallbacks.join(", ")
+        : "none",
+      variable: "POLLINATIONS_MODEL_FALLBACKS",
+      keys: ["model_fallbacks", "modelFallbacks"],
+      emptyOverrides: true,
+    },
+    {
+      label: "prompt_caching",
+      // resolveEnvConfig always fills this in; the assertion keeps the row a string.
+      value: config.promptCaching as PromptCachingMode,
+      variable: "POLLINATIONS_PROMPT_CACHING",
+      keys: ["prompt_caching", "promptCaching"],
+    },
+    {
+      label: "auth_base_url",
+      value: config.authBaseUrl as string,
+      variable: "POLLINATIONS_AUTH_BASE_URL",
+      keys: ["auth_base_url", "authBaseUrl"],
+    },
+    {
+      label: "app_key",
+      value: config.appKey ?? "none",
+      variable: "POLLINATIONS_APP_KEY",
+      keys: ["app_key", "appKey"],
+      emptyOverrides: true,
+    },
+    {
+      label: "auth_scope",
+      value: config.authScope as string,
+      variable: "POLLINATIONS_AUTH_SCOPE",
+      keys: ["auth_scope", "authScope"],
     },
     {
       label: "permission_mode",

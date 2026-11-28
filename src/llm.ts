@@ -20,7 +20,12 @@ export type LlmToolCall = {
 
 /** One part of a multimodal user message, in OpenAI Chat Completions shape. */
 export type LlmContentPart =
-  | { type: "text"; text: string }
+  | {
+      type: "text";
+      text: string;
+      /** Marks the end of a stable prefix for providers that support caching. */
+      cache_control?: { type: "ephemeral" };
+    }
   | { type: "image_url"; image_url: { url: string } }
   | { type: "input_audio"; input_audio: { data: string; format: string } };
 
@@ -102,6 +107,13 @@ export type LlmChatParams = {
    * control is stored, persisted, and never reaches the model.
    */
   reasoningEffort?: string;
+  /**
+   * Marks the stable system prefix for provider-side prompt caching.
+   *
+   * Only set this for models known to accept `cache_control`; the client also
+   * retries once without the marker if a routed provider rejects it.
+   */
+  promptCaching?: boolean;
   signal?: AbortSignal;
 };
 
@@ -169,6 +181,7 @@ export class PollinationsLlm {
     // Cleared for the rest of this call if the endpoint proves it will not
     // take the parameter for this model; see `rejectsReasoningEffort`.
     let reasoningEffort = params.reasoningEffort;
+    let promptCaching = params.promptCaching === true;
 
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const controller = new AbortController();
@@ -181,7 +194,9 @@ export class PollinationsLlm {
       try {
         const body: Record<string, unknown> = {
           model: params.model ?? this.model,
-          messages: params.messages,
+          messages: promptCaching
+            ? withPromptCache(params.messages)
+            : params.messages,
           stream: true,
         };
         if (params.tools && params.tools.length > 0) body.tools = params.tools;
@@ -203,6 +218,15 @@ export class PollinationsLlm {
           if (reasoningEffort !== undefined && rejectsReasoningEffort(response.status, errorBody)) {
             // One request without the knob beats losing the turn to it.
             reasoningEffort = undefined;
+            continue;
+          }
+          if (
+            promptCaching &&
+            attempt < maxAttempts - 1 &&
+            rejectsPromptCaching(response.status, errorBody)
+          ) {
+            // Some routed providers refuse the marker; the turn still matters.
+            promptCaching = false;
             continue;
           }
           const retryable = isRetryableStatus(response.status, errorBody);
@@ -341,6 +365,38 @@ function rejectsReasoningEffort(status: number, body: string): boolean {
   return /reasoning/i.test(body);
 }
 
+/**
+ * Whether a failure says the provider refused the cache marker.
+ *
+ * Only a status that could be about the request shape counts; a 402 or 429 is
+ * never a reason to strip caching.
+ */
+function rejectsPromptCaching(status: number, body: string): boolean {
+  if (status !== 400 && status !== 422 && status !== 500) return false;
+  return /cache_control|prompt cache/i.test(body);
+}
+
+/** Puts the cache marker on the first system message, without mutating history. */
+function withPromptCache(messages: LlmMessage[]): LlmMessage[] {
+  const first = messages[0];
+  if (!first || first.role !== "system" || typeof first.content !== "string") {
+    return messages;
+  }
+  return [
+    {
+      ...first,
+      content: [
+        {
+          type: "text",
+          text: first.content,
+          cache_control: { type: "ephemeral" },
+        },
+      ],
+    },
+    ...messages.slice(1),
+  ];
+}
+
 /** Whether a thrown error is worth retrying. */
 function isRetryableError(error: unknown): boolean {
   if (error instanceof LlmError) {
@@ -353,15 +409,44 @@ function isRetryableError(error: unknown): boolean {
   return false;
 }
 
+/** The machine-readable code in a Pollinations error body, when present. */
+export function pollinationsErrorCode(body: string | undefined): string | null {
+  if (!body) return null;
+  try {
+    const parsed = JSON.parse(body) as {
+      error?: { code?: unknown; message?: unknown } | string;
+    };
+    const code =
+      typeof parsed.error === "object" && parsed.error !== null
+        ? parsed.error.code
+        : null;
+    return typeof code === "string" && code.trim() ? code.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Turns an error response body into a human-readable suffix. */
 function describePollinationsError(body: string): string {
   if (!body) return "";
   try {
-    const parsed = JSON.parse(body) as { error?: { message?: string } | string };
-    const message = typeof parsed.error === "string" ? parsed.error : parsed.error?.message;
-    return message ? `: ${message}` : "";
+    const parsed = JSON.parse(body) as {
+      error?: { code?: unknown; message?: unknown } | string;
+    };
+    const message =
+      typeof parsed.error === "string" ? parsed.error : textOrNull(parsed.error?.message);
+    const code =
+      typeof parsed.error === "object" && parsed.error !== null
+        ? textOrNull(parsed.error.code)
+        : null;
+    if (message) return `: ${code ? `[${code}] ` : ""}${message}`;
+    return code ? `: [${code}]` : "";
   } catch {
     const trimmed = body.trim().slice(0, 200);
     return trimmed ? `: ${trimmed}` : "";
   }
+}
+
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }

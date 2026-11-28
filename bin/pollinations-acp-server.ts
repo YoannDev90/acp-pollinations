@@ -8,15 +8,32 @@ import { ndJsonStream } from "@agentclientprotocol/sdk";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { resolveConfig } from "../src/config.js";
-import { runTerminalLogin } from "../src/login.js";
+import {
+  DEFAULT_AUTH_BASE_URL,
+  DEFAULT_AUTH_SCOPE,
+  resolveConfig,
+} from "../src/config.js";
+import { runDeviceLogin } from "../src/login.js";
 import { installFileLogger } from "../src/logger.js";
 import { AGENT_TITLE, AGENT_VERSION, createPollinationsAgent } from "../src/agent/server.js";
 
-// ACP terminal authentication relaunches this program with `--login`. Keep the
-// flow ahead of config resolution: logging in is what makes a key exist.
+// ACP terminal authentication relaunches this program with `--login`. The
+// device flow lives here so the editor needs no separate Pollinations CLI.
 if (process.argv.includes("--login")) {
-  process.exit(await runTerminalLogin({ command: "polli", args: ["auth", "login"] }));
+  const loginConfig = await resolveConfig();
+  const home = loginConfig.sessionsDir
+    ? dirname(loginConfig.sessionsDir)
+    : process.env.POLLINATIONS_HOME?.trim() || join(homedir(), ".pollinations");
+  installFileLogger(home);
+  process.exit(
+    await runDeviceLogin({
+      authBaseUrl: loginConfig.authBaseUrl ?? DEFAULT_AUTH_BASE_URL,
+      credentialsFile:
+        loginConfig.credentialsFile ?? join(home, "credentials.json"),
+      ...(loginConfig.appKey ? { appKey: loginConfig.appKey } : {}),
+      scope: loginConfig.authScope ?? DEFAULT_AUTH_SCOPE,
+    }),
+  );
 }
 
 const config = await resolveConfig();
@@ -32,7 +49,7 @@ if (!config.apiKey) {
   // useful error instead of a dead process. Generation fails at `session/new`.
   process.stderr.write(
     `${AGENT_TITLE}: no Pollinations API key found. ` +
-      "Set POLLINATIONS_API_KEY or run `polli auth login`.\n",
+      "Set POLLINATIONS_API_KEY or run `pollinations-acp-server --login`.\n",
   );
 }
 

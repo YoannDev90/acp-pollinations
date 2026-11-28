@@ -29,17 +29,21 @@ import {
 } from "../config.js";
 import { ensureSettingsFile, openSettingsFile } from "../settings-file.js";
 import type { OpenSettingsResult } from "../settings-file.js";
-import { LlmError, PollinationsLlm } from "../llm.js";
+import { LlmError, PollinationsLlm, pollinationsErrorCode } from "../llm.js";
 import type { LlmMessage, LlmToolCall } from "../llm.js";
 import {
   FALLBACK_MODELS,
   MODEL_CONFIG_ID,
   MODEL_CATALOG_TTL_MS,
   buildModelOption,
+  canonicalModelId,
   fetchModelCatalog,
   isKnownModel,
+  modelRequestId,
+  supportsPromptCaching,
 } from "../models.js";
 import type { CatalogModel } from "../models.js";
+import { fetchAccountReport, formatAccountReport } from "../account.js";
 import { createSessionStore } from "../sessions/index.js";
 import type { PersistedSession } from "../sessions/index.js";
 import {
@@ -321,6 +325,19 @@ export function createPollinationsAgent(
   }
 
   /**
+   * Whether this model request should carry a prompt-cache marker.
+   *
+   * `auto` only enables it when the whole fallback chain supports the field,
+   * because Pollinations may route to any of those models.
+   */
+  function promptCachingFor(model: string): boolean {
+    const mode = config.promptCaching ?? "auto";
+    if (mode === "off") return false;
+    if (mode === "on") return true;
+    return [model, ...(config.modelFallbacks ?? [])].every(supportsPromptCaching);
+  }
+
+  /**
    * Settings reader bound to the file this configuration resolved at startup.
    *
    * The config's own path wins: it is the file the process actually probed,
@@ -438,6 +455,12 @@ export function createPollinationsAgent(
         `Model: ${session.model}\n` +
         `Mode: ${session.mode}\n` +
         `Reasoning: ${session.reasoningLevel}\n` +
+        `Fallbacks: ${
+          config.modelFallbacks?.length
+            ? config.modelFallbacks.join(", ")
+            : "none"
+        }\n` +
+        `Prompt caching: ${config.promptCaching ?? "auto"}\n` +
         `Last prompt tokens: ${session.lastPromptTokens}\n` +
         `Cost so far: ${session.costSoFar.toFixed(6)} pollen`,
     },
@@ -489,10 +512,11 @@ export function createPollinationsAgent(
       run: async ({ session, arg }) => {
         if (!arg) return `Current model: ${session.model}`;
         const models = await modelCatalog();
-        if (!isKnownModel(models, arg) && arg !== session.model) {
+        const canonical = canonicalModelId(models, arg);
+        if (!canonical && arg !== session.model) {
           return `Unknown model "${arg}".`;
         }
-        session.model = arg;
+        session.model = canonical ?? arg;
         return `Switched model to ${session.model}.`;
       },
     },
@@ -546,6 +570,21 @@ export function createPollinationsAgent(
       takesArg: false,
       run: ({ session }) =>
         `Tokens (last request): ${session.lastPromptTokens}\nCost so far: ${session.costSoFar.toFixed(6)} USD`,
+    },
+    usage: {
+      description: "Show Pollinations balance and usage",
+      takesArg: false,
+      run: async () => {
+        if (!config.apiKey) {
+          return "No Pollinations API key is loaded. Log in first, then run `/usage` again.";
+        }
+        const report = await fetchAccountReport({
+          baseUrl: config.baseUrl,
+          apiKey: config.apiKey,
+          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        });
+        return formatAccountReport(report);
+      },
     },
     tools: {
       description: "List available tools",
@@ -701,7 +740,7 @@ export function createPollinationsAgent(
         id: AUTH_METHOD_ID,
         name: "Pollinations API key",
         description:
-          "Reload the key from POLLINATIONS_API_KEY, the settings file, or `polli auth login`.",
+          "Reload the key from POLLINATIONS_API_KEY, the settings file, or the saved login.",
       },
     ];
     // The client can only run the terminal flow when it can reproduce this
@@ -710,7 +749,8 @@ export function createPollinationsAgent(
       authMethods.push({
         id: TERMINAL_AUTH_METHOD_ID,
         name: "Log in from the terminal",
-        description: "Runs the Pollinations CLI login in an interactive terminal.",
+        description:
+          "Runs the native Pollinations device login in an interactive terminal.",
         type: "terminal",
         args: ["--login"],
       });
@@ -755,7 +795,7 @@ export function createPollinationsAgent(
     if (!apiKey) {
       throw new RequestError(
         -32000,
-        "No Pollinations API key found. Set POLLINATIONS_API_KEY, add `api_key` to the settings file, or run `polli auth login`.",
+        "No Pollinations API key found. Set POLLINATIONS_API_KEY, add `api_key` to the settings file, or log in with the terminal method.",
       );
     }
 
@@ -800,7 +840,7 @@ export function createPollinationsAgent(
     if (!authenticated) {
       throw new RequestError(
         -32000,
-        "No Pollinations API key configured. Set POLLINATIONS_API_KEY or run `polli auth login`.",
+        "No Pollinations API key configured. Set POLLINATIONS_API_KEY or use the terminal login.",
       );
     }
 
@@ -817,7 +857,8 @@ export function createPollinationsAgent(
 
     const sessionId = `sess_${randomBytes(9).toString("hex")}`;
     const defaults = await sessionDefaults();
-    const model = defaults.model;
+    const models = await modelCatalog();
+    const model = canonicalModelId(models, defaults.model) ?? defaults.model;
     const skills = await skillsForSession(roots);
     const session = createSessionState({
       id: sessionId,
@@ -875,7 +916,7 @@ export function createPollinationsAgent(
         currentModeId: session.mode,
         availableModes: [...AVAILABLE_MODES],
       },
-      configOptions: buildConfigOptions(session, await modelCatalog()),
+      configOptions: buildConfigOptions(session, models),
     };
   });
 
@@ -898,7 +939,7 @@ export function createPollinationsAgent(
     if (!authenticated) {
       throw new RequestError(
         -32000,
-        "No Pollinations API key configured. Set POLLINATIONS_API_KEY or run `polli auth login`.",
+        "No Pollinations API key configured. Set POLLINATIONS_API_KEY or use the terminal login.",
       );
     }
 
@@ -947,7 +988,7 @@ export function createPollinationsAgent(
       id: sessionId,
       cwd: root,
       roots: loadedRoots,
-      model: stored.model,
+      model: canonicalModelId(await modelCatalog(), stored.model) ?? stored.model,
       compactionEnabled:
         stored.compactionEnabled ?? config.compactionThresholdTokens >= 0,
       supportsBooleanConfig: clientSupportsBooleanConfig(ctx),
@@ -1013,7 +1054,7 @@ export function createPollinationsAgent(
     if (!authenticated) {
       throw new RequestError(
         -32000,
-        "No Pollinations API key configured. Set POLLINATIONS_API_KEY or run `polli auth login`.",
+        "No Pollinations API key configured. Set POLLINATIONS_API_KEY or use the terminal login.",
       );
     }
 
@@ -1049,7 +1090,7 @@ export function createPollinationsAgent(
       id: sessionId,
       cwd: root,
       roots: loadedRoots,
-      model: stored.model,
+      model: canonicalModelId(await modelCatalog(), stored.model) ?? stored.model,
       compactionEnabled:
         stored.compactionEnabled ?? config.compactionThresholdTokens >= 0,
       supportsBooleanConfig: clientSupportsBooleanConfig(ctx),
@@ -1183,7 +1224,7 @@ export function createPollinationsAgent(
         );
       }
 
-      session.model = value;
+      session.model = canonicalModelId(models, value) ?? value;
       await persist(session);
       const configOptions = buildConfigOptions(session, models);
       const notify = createNotifier(ctx.client, session.id);
@@ -1713,11 +1754,12 @@ export function createPollinationsAgent(
     const iterator = (llm as PollinationsLlm).chat({
       messages: session.history,
       tools,
-      model: session.model,
+      model: modelRequestId(session.model, config.modelFallbacks),
       // The ACP reasoning selector only reaches the model through here.
       // Compaction deliberately leaves it out: summarising is a cheap request
       // and reasoning would multiply its cost and latency for no gain.
       reasoningEffort: session.reasoningLevel,
+      promptCaching: promptCachingFor(session.model),
       signal,
     });
 
@@ -2132,6 +2174,20 @@ function buildConfigOptions(
   return options;
 }
 
+/** Actionable text for the 402 codes Pollinations publishes. */
+function budgetGuidance(code: string | null): string | null {
+  if (code === "INSUFFICIENT_BALANCE") {
+    return "Add pollen to the account, or switch to a free or quest model";
+  }
+  if (code === "KEY_BUDGET_EXHAUSTED") {
+    return "Create a key with a larger budget, then log in again";
+  }
+  if (code === "QUEST_POLLEN_ONLY") {
+    return "This model only accepts quest pollen; switch to a paid model or earn pollen";
+  }
+  return code ? "Run /usage to inspect the balance and recent usage" : null;
+}
+
 function toRequestError(error: unknown): RequestError {
   // Nothing inside the prompt handler throws a `RequestError` today: the
   // session lookup that does runs before the turn is entered. Kept so a call
@@ -2139,7 +2195,16 @@ function toRequestError(error: unknown): RequestError {
   /* v8 ignore next */
   if (error instanceof RequestError) return error;
   if (error instanceof LlmError) {
-    return RequestError.internalError({ status: error.status }, error.message);
+    const code = pollinationsErrorCode(error.body);
+    const guidance = error.status === 402 ? budgetGuidance(code) : null;
+    const data = {
+      status: error.status,
+      ...(code ? { code } : {}),
+    };
+    return RequestError.internalError(
+      data,
+      guidance ? `${error.message}. ${guidance}` : error.message,
+    );
   }
   // Tools convert their own failures into error results, and the permission
   // gate swallows a client that refuses to answer, so no `ToolError` escapes

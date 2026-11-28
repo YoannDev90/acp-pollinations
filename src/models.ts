@@ -57,6 +57,10 @@ export type ModelGroup =
 /** One model that a session can be switched to. */
 export type CatalogModel = {
   id: string;
+  /** Older IDs the catalogue still accepts for this model. */
+  aliases?: string[];
+  /** Model publisher, e.g. `OpenAI`; separate from the inference provider. */
+  publisher?: string | null;
   title: string;
   description: string | null;
   group: ModelGroup;
@@ -334,9 +338,58 @@ export function buildModelOption(
   };
 }
 
-/** Whether the catalogue offers this model id. */
+/** Whether the catalogue offers this model id or one of its aliases. */
 export function isKnownModel(models: readonly CatalogModel[], id: string): boolean {
-  return models.some((model) => model.id === id);
+  return canonicalModelId(models, id) !== null;
+}
+
+/**
+ * Resolves a saved or user-typed id to the catalogue's canonical id.
+ *
+ * Pollinations keeps old IDs as aliases after a publisher/model rename, so a
+ * session saved under yesterday's name has to keep working without forcing the
+ * picker onto a placeholder entry.
+ */
+export function canonicalModelId(
+  models: readonly CatalogModel[],
+  id: string,
+): string | null {
+  for (const model of models) {
+    if (model.id === id) return model.id;
+    if (model.aliases?.includes(id)) return model.id;
+  }
+  return null;
+}
+
+/** The comma-separated model list sent to Pollinations, with fallbacks. */
+export function modelRequestId(
+  primary: string,
+  fallbacks: readonly string[] = [],
+): string {
+  const ids = [primary];
+  for (const fallback of fallbacks) {
+    const id = fallback.trim();
+    if (!id || ids.includes(id)) continue;
+    ids.push(id);
+    if (ids.length === 4) break;
+  }
+  return ids.join(",");
+}
+
+/**
+ * Whether automatic prompt caching is safe to request for this model.
+ *
+ * Gemini models with tools, and Fireworks-hosted routes, have been known to
+ * reject `cache_control`. The list stays narrow; `on` can force it and the
+ * request retries once without the marker if a provider refuses it.
+ */
+export function supportsPromptCaching(modelId: string): boolean {
+  return (
+    modelId.startsWith("anthropic/claude-") ||
+    modelId.startsWith("amazon/nova-") ||
+    modelId.startsWith("google/gemini-2.5-flash-lite") ||
+    modelId.startsWith("google/gemini-3.5-flash-lite")
+  );
 }
 
 /**
@@ -404,6 +457,8 @@ export function classifyTier(entry: {
 /** The `/v1/models` entry shape this module cares about. */
 type RawModelEntry = {
   id?: unknown;
+  aliases?: unknown;
+  publisher?: unknown;
   title?: unknown;
   description?: unknown;
   category?: unknown;
@@ -448,6 +503,8 @@ function toCatalogModel(entry: RawModelEntry): CatalogModel | null {
 
   return {
     id,
+    aliases: stringList(entry.aliases),
+    publisher: textOf(entry.publisher),
     title: textOf(entry.title) || id,
     description: textOf(entry.description),
     group: groupOf(origin, classifyTier(entry)),
@@ -497,6 +554,7 @@ function sortModels(models: CatalogModel[]): CatalogModel[] {
 function describeModel(model: CatalogModel): string {
   const parts: string[] = [];
 
+  if (model.publisher) parts.push(model.publisher);
   if (model.contextLength) parts.push(`${formatContext(model.contextLength)} ctx`);
   if (model.successRate !== null) parts.push(`${Math.round(model.successRate)}% success`);
   parts.push(formatPricing(model));
@@ -522,6 +580,11 @@ function formatContext(tokens: number): string {
     return `${rounded}M`;
   }
   return `${Math.round(tokens / 1000)}K`;
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "");
 }
 
 function textOf(value: unknown): string | null {

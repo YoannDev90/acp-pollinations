@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { LlmError, PollinationsLlm } from "../src/llm.js";
+import { LlmError, PollinationsLlm, pollinationsErrorCode } from "../src/llm.js";
 import type { LlmChunk, LlmChatParams, LlmMessage, LlmUsage } from "../src/llm.js";
 import { startFakeLlmServer } from "./helpers/fake-llm-server.js";
 
@@ -26,6 +26,7 @@ async function runChatWith(
     ...(params.tools ? { tools: params.tools } : {}),
     ...(params.model ? { model: params.model } : {}),
     ...(params.reasoningEffort !== undefined ? { reasoningEffort: params.reasoningEffort } : {}),
+    ...(params.promptCaching !== undefined ? { promptCaching: params.promptCaching } : {}),
     ...(params.signal ? { signal: params.signal } : {}),
   });
 
@@ -464,6 +465,17 @@ describe("PollinationsLlm", () => {
     await expect(runChatWith(llm)).rejects.not.toThrow(/\{$/);
   });
 
+  it("quotes a code even when the error has no message", async () => {
+    const llm = new PollinationsLlm({
+      apiKey: "sk_test",
+      baseUrl: "http://llm.invalid",
+      fetchImpl: () =>
+        Promise.resolve(new Response('{"error":{"code":"BAD_REQUEST"}}', { status: 400 })),
+    });
+
+    await expect(runChatWith(llm)).rejects.toThrow(/BAD_REQUEST/);
+  });
+
   it("reads a bare string error field the same as a message object", async () => {
     const llm = new PollinationsLlm({
       apiKey: "sk_test",
@@ -575,5 +587,117 @@ describe("PollinationsLlm", () => {
 
     expect(textOf(chunks)).toBe("tail");
     expect(usage).toEqual({ promptTokens: 4, completionTokens: 2, totalTokens: 6 });
+  });
+});
+
+
+describe("prompt caching", () => {
+  it("marks the stable system prefix without mutating history", async () => {
+    const server = await startFakeLlmServer([{ text: "ok" }]);
+    const messages: LlmMessage[] = [
+      { role: "system", content: "stable prefix" },
+      { role: "user", content: "hi" },
+    ];
+
+    await runChat(server.baseUrl, { messages, promptCaching: true });
+
+    const sent = server.requests[0]?.messages[0]?.content;
+    expect(Array.isArray(sent)).toBe(true);
+    expect(sent).toEqual([
+      { type: "text", text: "stable prefix", cache_control: { type: "ephemeral" } },
+    ]);
+    expect(messages[0]?.content).toBe("stable prefix");
+    await server.close();
+  });
+
+  it("leaves messages untouched when caching is not asked for", async () => {
+    const server = await startFakeLlmServer([{ text: "ok" }]);
+    const messages: LlmMessage[] = [
+      { role: "system", content: "stable prefix" },
+      { role: "user", content: "hi" },
+    ];
+
+    await runChat(server.baseUrl, { messages });
+
+    expect(server.requests[0]?.messages[0]?.content).toBe("stable prefix");
+    await server.close();
+  });
+
+  it("does not add a marker to a missing or non-string system message", async () => {
+    const server = await startFakeLlmServer([{ text: "ok" }]);
+    await runChat(server.baseUrl, {
+      messages: [{ role: "user", content: "hi" }],
+      promptCaching: true,
+    });
+    expect(server.requests[0]?.messages[0]?.content).toBe("hi");
+
+    const arraySystem: LlmMessage[] = [
+      { role: "system", content: [{ type: "text", text: "already structured" }] },
+      { role: "user", content: "hi" },
+    ];
+    await runChat(server.baseUrl, { messages: arraySystem, promptCaching: true });
+    expect(server.requests[1]?.messages[0]?.content).toEqual([
+      { type: "text", text: "already structured" },
+    ]);
+    await server.close();
+  });
+
+  it("retries once without the cache marker when a provider refuses it", async () => {
+    const server = await startFakeLlmServer([{ text: "ok" }], {
+      failOnceWith: {
+        status: 400,
+        body: JSON.stringify({ error: { message: "cache_control is not supported" } }),
+      },
+    });
+
+    const { chunks } = await runChat(server.baseUrl, {
+      messages: [
+        { role: "system", content: "stable prefix" },
+        { role: "user", content: "hi" },
+      ],
+      promptCaching: true,
+    });
+
+    expect(textOf(chunks)).toBe("ok");
+    expect(server.requests).toHaveLength(2);
+    expect(Array.isArray(server.requests[0]?.messages[0]?.content)).toBe(true);
+    expect(server.requests[1]?.messages[0]?.content).toBe("stable prefix");
+    await server.close();
+  });
+
+  it("surfaces a cache rejection on the final attempt", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      if (calls <= 3) {
+        return new Response("", { status: 503, headers: { "retry-after": "0" } });
+      }
+      return new Response(
+        JSON.stringify({ error: { message: "cache_control is not supported" } }),
+        { status: 400 },
+      );
+    }) as typeof fetch;
+    const llm = new PollinationsLlm({
+      apiKey: "sk_test",
+      baseUrl: "http://llm.invalid",
+      fetchImpl,
+    });
+
+    await expect(runChatWith(llm, { promptCaching: true })).rejects.toThrow(/400/);
+    expect(calls).toBe(4);
+  });
+});
+
+describe("pollinationsErrorCode", () => {
+  it("reads the code from the object error shape", () => {
+    expect(
+      pollinationsErrorCode(
+        JSON.stringify({ error: { code: "INSUFFICIENT_BALANCE", message: "no funds" } }),
+      ),
+    ).toBe("INSUFFICIENT_BALANCE");
+    expect(pollinationsErrorCode(JSON.stringify({ error: { code: 42 } }))).toBeNull();
+    expect(pollinationsErrorCode(JSON.stringify({ error: "plain" }))).toBeNull();
+    expect(pollinationsErrorCode("not json")).toBeNull();
+    expect(pollinationsErrorCode(undefined)).toBeNull();
   });
 });

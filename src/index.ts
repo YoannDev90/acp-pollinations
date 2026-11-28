@@ -14,6 +14,9 @@ export {
 export type { CreatePollinationsAgentOptions, PollinationsAgentApp } from "./agent/server.js";
 
 export {
+  DEFAULT_APP_KEY,
+  DEFAULT_AUTH_BASE_URL,
+  DEFAULT_AUTH_SCOPE,
   DEFAULT_BASE_URL,
   DEFAULT_COMPACTION_THRESHOLD_TOKENS,
   DEFAULT_MAX_TURN_REQUESTS,
@@ -23,6 +26,11 @@ export {
   resolveEnvConfig,
 } from "./config.js";
 export type { AgentConfig, ResolveConfigOptions } from "./config.js";
+
+export { runDeviceLogin } from "./login.js";
+export type { DeviceLoginOptions } from "./login.js";
+export { fetchAccountReport, formatAccountReport } from "./account.js";
+export type { AccountBalance, AccountReport, AccountReportOptions, UsageSummary } from "./account.js";
 
 export { installFileLogger } from "./logger.js";
 export { LlmError, PollinationsLlm } from "./llm.js";
@@ -62,11 +70,14 @@ export {
   MODEL_CONFIG_ID,
   MODEL_GROUP_ORDER,
   buildModelOption,
+  canonicalModelId,
   classifyTier,
   fetchModelCatalog,
   inferGroup,
   isKnownModel,
+  modelRequestId,
   parseModelCatalog,
+  supportsPromptCaching,
 } from "./models.js";
 export type { CatalogModel, FetchModelCatalogOptions, ModelGroup, PricingTier } from "./models.js";
 

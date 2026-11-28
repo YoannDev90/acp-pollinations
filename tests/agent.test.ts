@@ -81,6 +81,7 @@ async function withAgent(
     agent?: {
       catalogTtlMs?: number;
       openSettings?: (path: string) => Promise<OpenSettingsResult>;
+      fetchImpl?: typeof fetch;
     };
     pollinations?: { timeoutMs?: number; baseUrl?: string };
   } = {},
@@ -2654,6 +2655,11 @@ describe("slash commands", () => {
       expect(agentText(harness.updates)).toContain("Current model: test-model");
       expect(server.requests).toHaveLength(0);
 
+      // Selecting the current model is allowed even when the catalogue omits
+      // it, and keeps the id as typed.
+      await harness.prompt("/model test-model");
+      expect(agentText(harness.updates)).toContain("Switched model to test-model.");
+
       await harness.prompt("/model official/quest-a");
       expect(agentText(harness.updates)).toContain("Switched model to official/quest-a.");
 
@@ -2723,6 +2729,169 @@ describe("slash commands", () => {
       const messages = server.requests[1]?.messages ?? [];
       expect(JSON.stringify(messages)).not.toContain("first question");
       expect(JSON.stringify(messages)).toContain("second question");
+    });
+  });
+
+  it("sends the configured model fallback chain", async () => {
+    await withAgent([{ text: "ok" }], { modelFallbacks: ["official/quest-a", "official/quest-a"] }, async ({ harness, server }) => {
+      await harness.prompt("hello");
+      expect(server.requests[0]?.model).toBe("test-model,official/quest-a");
+
+      await harness.prompt("/status");
+      expect(agentText(harness.updates)).toContain("Fallbacks: official/quest-a");
+    });
+  });
+
+  it("marks the prompt cache only for supported models", async () => {
+    await withAgent([{ text: "ok" }], { promptCaching: "on" }, async ({ harness, server }) => {
+      await harness.prompt("hello");
+      expect(Array.isArray(server.requests[0]?.messages[0]?.content)).toBe(true);
+    });
+
+    await withAgent([{ text: "ok" }], { promptCaching: "off" }, async ({ harness, server }) => {
+      await harness.prompt("hello");
+      expect(typeof server.requests[0]?.messages[0]?.content).toBe("string");
+    });
+
+    await withAgent([{ text: "ok" }], {}, async ({ harness, server }) => {
+      await harness.prompt("hello");
+      expect(typeof server.requests[0]?.messages[0]?.content).toBe("string");
+    });
+  });
+
+  it("auto-enables caching for a supported model and disables it across a mixed chain", async () => {
+    await withAgent(
+      [{ text: "ok" }],
+      { model: "anthropic/claude-sonnet-5.5" },
+      async ({ harness, server }) => {
+        await harness.prompt("hello");
+        expect(Array.isArray(server.requests[0]?.messages[0]?.content)).toBe(true);
+      },
+    );
+
+    await withAgent(
+      [{ text: "ok" }],
+      {
+        model: "anthropic/claude-sonnet-5.5",
+        modelFallbacks: ["openai/gpt-5.4-nano"],
+      },
+      async ({ harness, server }) => {
+        await harness.prompt("hello");
+        expect(typeof server.requests[0]?.messages[0]?.content).toBe("string");
+      },
+    );
+  });
+
+  it("resolves a saved model alias to its canonical id", async () => {
+    const modelsPayload = {
+      data: [
+        {
+          id: "official/new-name",
+          aliases: ["old-name"],
+          category: "text",
+          tools: true,
+        },
+      ],
+    };
+    await withAgent(
+      [{ text: "ok" }],
+      { model: "old-name" },
+      async ({ harness, server }) => {
+        await harness.prompt("/model");
+        expect(agentText(harness.updates)).toContain("Current model: official/new-name");
+
+        await harness.prompt("/model old-name");
+        expect(agentText(harness.updates)).toContain("Switched model to official/new-name.");
+
+        await harness.prompt("hello");
+        expect(server.requests[0]?.model).toBe("official/new-name");
+      },
+      { llm: { modelsPayload } },
+    );
+  });
+
+  it("falls back to the global fetch for /usage", async () => {
+    const original = globalThis.fetch;
+    const fetchImpl = (async (input: string | URL) => {
+      if (String(input).endsWith("/account/balance")) {
+        return new Response(JSON.stringify({ balance: 0.5 }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ requests: 1 }), { status: 200 });
+    }) as typeof fetch;
+
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      globalThis.fetch = fetchImpl;
+      try {
+        await harness.prompt("/usage");
+        expect(agentText(harness.updates)).toContain("Balance: $0.50");
+      } finally {
+        globalThis.fetch = original;
+      }
+    });
+  });
+
+  it("reports balance and usage through /usage", async () => {
+    const fetchImpl = (async (input: string | URL) => {
+      if (String(input).endsWith("/account/balance")) {
+        return new Response(JSON.stringify({ balance: 1.5 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ requests: 2, cost: 0.25 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      await harness.prompt("/usage");
+      const text = agentText(harness.updates);
+      expect(text).toContain("Balance: $1.50");
+      expect(text).toContain("Key usage: 2 requests");
+    }, { agent: { fetchImpl } });
+  });
+
+  it("explains /usage without a loaded key", async () => {
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      await harness.ctx.request("logout", {});
+      await harness.prompt("/usage");
+      expect(agentText(harness.updates)).toContain("No Pollinations API key is loaded");
+    });
+  });
+
+  it("reports 402 budget codes with actionable guidance", async () => {
+    const cases = [
+      ["INSUFFICIENT_BALANCE", "Add pollen"],
+      ["KEY_BUDGET_EXHAUSTED", "larger budget"],
+      ["QUEST_POLLEN_ONLY", "quest pollen"],
+      ["OTHER_CODE", "/usage"],
+    ] as const;
+
+    for (const [code, guidance] of cases) {
+      await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+        await expect(harness.prompt("spend money")).rejects.toThrow(new RegExp(guidance));
+      }, {
+        llm: {
+          failWith: {
+            status: 402,
+            body: JSON.stringify({ error: { code, message: "no funds" } }),
+          },
+        },
+      });
+    }
+  });
+
+  it("leaves an uncoded 402 without extra guidance", async () => {
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      await expect(harness.prompt("spend money")).rejects.not.toThrow(/\/usage/);
+    }, {
+      llm: {
+        failWith: {
+          status: 402,
+          body: JSON.stringify({ error: { message: "no funds" } }),
+        },
+      },
     });
   });
 

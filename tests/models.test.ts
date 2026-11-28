@@ -12,12 +12,15 @@ import {
   MODEL_CONFIG_ID,
   MODEL_GROUP_ORDER,
   buildModelOption,
+  canonicalModelId,
   classifyTier,
   fetchModelCatalog,
   groupOf,
   inferGroup,
   isKnownModel,
+  modelRequestId,
   parseModelCatalog,
+  supportsPromptCaching,
 } from "../src/models.js";
 import { DEFAULT_MODEL } from "../src/config.js";
 import {
@@ -510,5 +513,55 @@ describe("FALLBACK_MODELS", () => {
   it("claims no free tier it cannot verify offline", () => {
     // The fallback carries no pricing, so it must not promise free models.
     expect(FALLBACK_MODELS.some((entry) => entry.group.endsWith("-free"))).toBe(false);
+  });
+});
+
+describe("model aliases and fallbacks", () => {
+  it("parses aliases and publisher metadata", () => {
+    const models = parseModelCatalog({
+      data: [
+        {
+          id: "openai/gpt-new",
+          aliases: ["gpt-old", 7, ""],
+          publisher: "OpenAI",
+          category: "text",
+          tools: true,
+          context_length: 128_000,
+        },
+      ],
+    });
+
+    expect(models[0]?.aliases).toEqual(["gpt-old"]);
+    expect(models[0]?.publisher).toBe("OpenAI");
+    const option = asSelect(buildModelOption(models, models[0]?.id ?? ""));
+    expect(groupedOptions(option.options)[0]?.options[0]?.description).toContain("OpenAI");
+  });
+
+  it("resolves aliases to the canonical id", () => {
+    const models = parseModelCatalog({
+      data: [
+        { id: "openai/gpt-new", aliases: ["gpt-old"], category: "text", tools: true },
+      ],
+    });
+
+    expect(isKnownModel(models, "gpt-old")).toBe(true);
+    expect(isKnownModel(models, "missing")).toBe(false);
+    expect(canonicalModelId(models, "gpt-old")).toBe("openai/gpt-new");
+    expect(canonicalModelId(models, "openai/gpt-new")).toBe("openai/gpt-new");
+    expect(canonicalModelId(models, "missing")).toBeNull();
+  });
+
+  it("builds a request id with at most four unique models", () => {
+    expect(modelRequestId("a", ["b", "b", "", "c", "d"])).toBe("a,b,c,d");
+    expect(modelRequestId("a")).toBe("a");
+  });
+
+  it("only enables automatic caching for known-safe routes", () => {
+    expect(supportsPromptCaching("anthropic/claude-sonnet-5.5")).toBe(true);
+    expect(supportsPromptCaching("amazon/nova-pro")).toBe(true);
+    expect(supportsPromptCaching("google/gemini-2.5-flash-lite")).toBe(true);
+    expect(supportsPromptCaching("google/gemini-3.5-flash-lite")).toBe(true);
+    expect(supportsPromptCaching("google/gemini-3-pro")).toBe(false);
+    expect(supportsPromptCaching("openai/gpt-5")).toBe(false);
   });
 });

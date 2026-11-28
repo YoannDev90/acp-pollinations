@@ -28,6 +28,18 @@ first time in 1.0.0.
 
 ### Added
 
+- **Native Pollinations Pay / BYOP login** — `--login` runs the device
+  authorization flow directly, credits traffic through a publishable app key,
+  requests only `profile` and `usage`, and stores the returned user key
+  atomically with mode `0600`. The external `polli` CLI is no longer needed.
+- **Account-aware usage** — `/usage` reports the key balance, account-wide
+  balance, and `/account/usage` with a `/account/key/usage` fallback. `401`,
+  `403`, `402`, and network failures become readable guidance instead of
+  opaque errors.
+- **Model resilience** — configurable fallback chains (primary plus up to three
+  aliases or model ids), canonical id resolution for saved sessions, and
+  ephemeral prompt caching on Claude, Gemini Flash-Lite, and Nova models with a
+  one-shot retry when a provider rejects the marker.
 - **ACP v1 agent over stdio** — `initialize`, the full session lifecycle,
   streamed prompt turns, tool calls with permission requests, session modes,
   `configOptions` pickers, `usage_update`, compaction reporting, and the

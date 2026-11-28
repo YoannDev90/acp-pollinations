@@ -72,13 +72,19 @@ Wire the binary into your editor's ACP agent settings and you are done.
 ## Authentication
 
 The agent authenticates with a Pollinations secret key (`sk_...`) in an
-`Authorization: Bearer` header. The easiest way to provision one is
-[`polli`](https://gen.pollinations.ai/docs#tag/cli):
+`Authorization: Bearer` header. Keys come from Pollinations Pay / BYOP, and the
+agent has a native device login:
 
 ```sh
-npm install -g @pollinations/cli
-polli auth login
+node dist/bin/pollinations-acp-server.js --login
 ```
+
+The command requests a device code, prints the verification URL and code, then
+polls until the user approves the request. It sends the publishable app key by
+default so traffic is attributed to this agent; set `POLLINATIONS_APP_KEY` to
+your own `pk_...` key, or to `none` to send no app key. The resulting user key is
+written to `$POLLINATIONS_HOME/credentials.json` with mode `0600` and never
+crosses the ACP connection. No external CLI is required.
 
 `resolveApiKey` checks, in order:
 
@@ -87,7 +93,7 @@ polli auth login
    `config.json`), key `api_key` — `apiKey` and `pollinations_api_key` are
    accepted too
 3. `$POLLINATIONS_HOME/credentials.json` (default
-   `~/.pollinations/credentials.json`, written by `polli auth login`)
+   `~/.pollinations/credentials.json`, written by the native login)
 
 No key at startup is not fatal: `initialize` and session setup still answer so
 the client reports a useful error instead of a dead process. `session/new`
@@ -101,17 +107,16 @@ their client. The secret is never sent over the ACP connection.
 
 When a client advertises `auth.terminal`, a second method is offered. Selecting
 it makes the client relaunch `pollinations-acp-server --login` in an
-interactive terminal; that process runs `polli auth login` and exits with its
-status. It therefore needs `@pollinations/cli` installed (see above). The
-protocol-driven `pollinations-api-key` method remains available to clients that
-cannot reproduce the agent's launch command.
+interactive terminal. The protocol-driven `pollinations-api-key` method remains
+available to clients that cannot reproduce the agent's launch command.
 
 ## Configuration
 
 Configuration is read from environment variables first, then from an editable
 file `$POLLINATIONS_HOME/config-acp` (JSON, also tried as `config-acp.json`
-then `config.json`). Keys: `model`, `base_url`, `permission_mode`,
-`max_turn_requests`, `compaction_threshold_tokens`, `api_key`, `skill_roots`.
+then `config.json`). Keys: `model`, `model_fallbacks`, `base_url`,
+`permission_mode`, `max_turn_requests`, `compaction_threshold_tokens`, `api_key`,
+`skill_roots`, `prompt_caching`, `auth_base_url`, `app_key`, `auth_scope`.
 Environment variables take precedence; only the key falls back to
 `credentials.json`.
 
@@ -120,6 +125,11 @@ Environment variables take precedence; only the key falls back to
 | `POLLINATIONS_API_KEY`            | —                             | Pollinations secret key.                                                                                             |
 | `POLLINATIONS_BASE_URL`           | `https://gen.pollinations.ai` | OpenAI-compatible API base, no trailing slash.                                                                       |
 | `POLLINATIONS_MODEL`              | `z-ai/glm-5.3-flash`          | Model a session starts on.                                                                                           |
+| `POLLINATIONS_MODEL_FALLBACKS`    | —                             | Comma-separated model ids to try after the primary, up to three.                                                     |
+| `POLLINATIONS_PROMPT_CACHING`     | `auto`                        | `auto`, `on`, or `off`; see [Prompt caching](#prompt-caching).                                                       |
+| `POLLINATIONS_AUTH_BASE_URL`      | `https://enter.pollinations.ai` | Base URL for the native device login.                                                                              |
+| `POLLINATIONS_APP_KEY`            | built-in `pk_...`             | App key sent by `--login`; `none` sends no app key.                                                                  |
+| `POLLINATIONS_AUTH_SCOPE`         | `profile usage`               | Scopes requested by the native login.                                                                                |
 | `POLLINATIONS_HOME`               | `~/.pollinations`             | Home for credentials, sessions, and logs.                                                                            |
 | `ACP_MAX_TURN_REQUESTS`           | `0`                           | Ceiling on model requests per prompt turn. `0` means unlimited.                                                      |
 | `ACP_COMPACTION_THRESHOLD_TOKENS` | `0` (auto)                    | Prompt tokens at/above which a transcript is summarised. `0` = 85% of the model's context window; negative disables. |
@@ -154,6 +164,32 @@ A `reasoning` config option selects the thought level. Clients that advertise
 `session.configOptions.boolean` also get a `compaction` boolean controlling
 automatic transcript summarisation for that session; it defaults to on unless
 `compaction_threshold_tokens` is negative.
+
+Model ids resolve canonical names and catalogue aliases, so a session saved
+before a rename keeps working. When `model_fallbacks` is set, each request sends
+the primary id followed by the fallbacks (`primary,fallback1,...`), and the
+picker still shows the primary alone. `/status` lists the chain.
+
+## Prompt caching
+
+`prompt_caching` is `auto` by default. In `auto`, requests to Claude, Gemini
+Flash-Lite, and Nova models carry an ephemeral `cache_control` marker on the
+system prompt when the whole fallback chain is known to support it. `on` sends
+it regardless; `off` disables it. If a provider rejects the marker, the client
+retries once without it and leaves the rest of the turn intact.
+
+## Account usage
+
+`/usage` reads the Pollinations Account API. It prints the key balance, the
+account-wide balance when the key is not budgeted, and usage from
+`/account/usage` (falling back to `/account/key/usage`). A `401` asks for a new
+login, a `403` asks for the `usage` scope, and network failures are reported as
+a note rather than failing the session. The same endpoint is not used for model
+traffic.
+
+A `402` from the model API surfaces the Pollinations error code
+(`INSUFFICIENT_BALANCE`, `KEY_BUDGET_EXHAUSTED`, `QUEST_POLLEN_ONLY`) with a
+short remedy. `/usage` is the place to inspect the balance before retrying.
 
 ## Sessions
 
@@ -200,7 +236,7 @@ Mutating tools raise `session/request_permission` in `ask` mode. Read-only tools
 run without prompting. Plan mode disables mutations entirely.
 
 Slash commands: `/help`, `/status`, `/model`, `/mode`, `/reasoning`, `/clear`,
-`/cost`, `/tools`, `/skills`, `/compact`, `/sessions`, `/delete`.
+`/cost`, `/usage`, `/tools`, `/skills`, `/compact`, `/sessions`, `/delete`.
 
 ## Skills
 
@@ -323,7 +359,11 @@ started.
 
 **`session/new` fails with `-32000`.** No key reached the agent. See
 [Authentication](#authentication): `POLLINATIONS_API_KEY`, the config file, or
-`polli auth login`.
+the native `--login` flow.
+
+**A prompt stops with `402`.** The account or key has no budget left. Run
+`/usage` for the balance and recent usage, then add pollen or switch to a
+free/quest model. The error names the Pollinations code when one is available.
 
 **The model dropdown is empty, or only offers the fallback list.** The
 catalogue could not be read. It is retried three times with backoff, and the

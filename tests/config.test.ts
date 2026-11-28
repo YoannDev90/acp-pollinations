@@ -1,9 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import {
+  DEFAULT_APP_KEY,
+  DEFAULT_AUTH_BASE_URL,
+  DEFAULT_AUTH_SCOPE,
   DEFAULT_BASE_URL,
   DEFAULT_MAX_TURN_REQUESTS,
   DEFAULT_MODEL,
@@ -420,7 +423,7 @@ describe("describeSettings", () => {
     const byLabel = (label: string): string =>
       rows.find((row) => row.startsWith(label)) ?? "<missing>";
 
-    expect(rows).toHaveLength(10);
+    expect(rows).toHaveLength(15);
     expect(byLabel("model")).toBe(`model${" ".repeat(23)} from-file  [file]`);
     expect(byLabel("default_mode")).toContain("build  [default]");
     expect(byLabel("skill_roots")).toContain("auto  [default]");
@@ -513,5 +516,107 @@ describe("describeSettings", () => {
     expect(rows.find((row) => row.startsWith("skill_roots"))).toContain(
       "/a/skills  [env: ACP_SKILL_ROOTS]",
     );
+  });
+});
+
+describe("BYOP and resilience settings", () => {
+  it("defaults the device login to the published app key and usage scopes", () => {
+    const config = resolveEnvConfig({}, "sk");
+
+    expect(config.appKey).toBe(DEFAULT_APP_KEY);
+    expect(config.authBaseUrl).toBe(DEFAULT_AUTH_BASE_URL);
+    expect(config.authScope).toBe(DEFAULT_AUTH_SCOPE);
+    expect(config.promptCaching).toBe("auto");
+    expect(config.modelFallbacks).toBeUndefined();
+    expect(config.credentialsFile).toMatch(/credentials\.json$/);
+  });
+
+  it("overrides every setting from the environment", () => {
+    const config = resolveEnvConfig(
+      {
+        POLLINATIONS_MODEL_FALLBACKS: "a, b,a,,c,d",
+        POLLINATIONS_PROMPT_CACHING: "on",
+        POLLINATIONS_AUTH_BASE_URL: "https://auth.test/",
+        POLLINATIONS_APP_KEY: "pk_env",
+        POLLINATIONS_AUTH_SCOPE: "profile usage models",
+        POLLINATIONS_HOME: "/tmp/acp-home",
+      },
+      "sk",
+    );
+
+    expect(config.modelFallbacks).toEqual(["a", "b", "c"]);
+    expect(config.promptCaching).toBe("on");
+    expect(config.authBaseUrl).toBe("https://auth.test");
+    expect(config.appKey).toBe("pk_env");
+    expect(config.authScope).toBe("profile usage models");
+    expect(config.credentialsFile).toBe("/tmp/acp-home/credentials.json");
+  });
+
+  it("reads the settings file and allows opting out of the app key", () => {
+    const config = resolveEnvConfig({}, "sk", {
+      model_fallbacks: "a,b",
+      prompt_caching: "off",
+      auth_base_url: "https://auth.file",
+      app_key: "none",
+      auth_scope: "profile",
+    });
+
+    expect(config.modelFallbacks).toEqual(["a", "b"]);
+    expect(config.promptCaching).toBe("off");
+    expect(config.authBaseUrl).toBe("https://auth.file");
+    expect(config.appKey).toBeUndefined();
+    expect(config.authScope).toBe("profile");
+  });
+
+  it("falls back to auto for an unknown caching mode", () => {
+    expect(resolveEnvConfig({ POLLINATIONS_PROMPT_CACHING: "sometimes" }, "sk").promptCaching).toBe(
+      "auto",
+    );
+  });
+
+  it("logs fallback and opt-out values at startup", async () => {
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      const config = await resolveConfig({
+        env: {
+          POLLINATIONS_HOME: "/tmp/acp-none",
+          POLLINATIONS_MODEL_FALLBACKS: "a,b",
+          POLLINATIONS_APP_KEY: "none",
+        },
+      });
+      expect(config.modelFallbacks).toEqual(["a", "b"]);
+      expect(config.appKey).toBeUndefined();
+      expect(stderr).toHaveBeenCalledWith(expect.stringContaining("fallbacks=2"));
+      expect(stderr).toHaveBeenCalledWith(expect.stringContaining("appKey=none"));
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
+  it("describes the new settings", async () => {
+    const home = await homeWith({
+      "config-acp": {
+        model_fallbacks: "fallback/model",
+        prompt_caching: "on",
+        auth_base_url: "https://auth.file",
+        app_key: "pk_file",
+        auth_scope: "profile",
+      },
+    });
+
+    const rows = await describeSettings({ env: { POLLINATIONS_HOME: home } });
+    const text = rows.join("\n");
+    expect(text).toContain("model_fallbacks");
+    expect(text).toContain("fallback/model");
+    expect(text).toContain("prompt_caching");
+    expect(text).toContain("auth_base_url");
+    expect(text).toContain("pk_file");
+    expect(text).toContain("auth_scope");
+
+    const optedOut = await describeSettings({
+      env: { POLLINATIONS_HOME: home, POLLINATIONS_APP_KEY: "none" },
+    });
+    expect(optedOut.join("\n")).toContain("app_key");
+    expect(optedOut.join("\n")).toContain("none");
   });
 });
