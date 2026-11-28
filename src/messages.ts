@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import type { LlmMessage } from "./llm.js";
+import type { LlmContentPart, LlmMessage } from "./llm.js";
 import { renderSkillsIndex } from "./skills.js";
 import type { Skill } from "./skills.js";
 
@@ -23,12 +23,94 @@ export function promptToText(blocks: ContentBlock[]): string {
       case "resource_link":
         parts.push(`--- ${block.uri} (${block.name}) ---`);
         break;
+      case "image":
+        parts.push(`[image ${block.mimeType}]`);
+        break;
+      case "audio":
+        parts.push(`[audio ${block.mimeType}]`);
+        break;
       default:
-        parts.push(`[${block.type} content is not supported by this agent]`);
+        parts.push(`[${(block as { type: string }).type} content is not supported by this agent]`);
     }
   }
 
   return parts.join("\n\n").trim() || "(empty prompt)";
+}
+
+/**
+ * Renders ACP prompt blocks as the model message content.
+ *
+ * Text-only prompts stay a plain string so the wire format is unchanged for
+ * the common case. Any image or audio block switches the message to an ordered
+ * part list, which is what the provider's multimodal input expects.
+ *
+ * `textOverride` replaces the prompt's textual content while keeping attached
+ * media — a `/skill-name` invocation rewrites the instructions, not the image
+ * the user attached to them.
+ */
+export function promptToModelContent(
+  blocks: ContentBlock[],
+  textOverride?: string,
+): string | LlmContentPart[] {
+  const parts: LlmContentPart[] = [];
+
+  for (const block of blocks) {
+    switch (block.type) {
+      case "text":
+        if (block.text) parts.push({ type: "text", text: block.text });
+        break;
+      case "resource":
+        parts.push({
+          type: "text",
+          text:
+            `--- ${block.resource.uri} ---\n` +
+            ("text" in block.resource ? block.resource.text : "(binary resource)"),
+        });
+        break;
+      case "resource_link":
+        parts.push({ type: "text", text: `--- ${block.uri} (${block.name}) ---` });
+        break;
+      case "image": {
+        const part = imagePart(block.data, block.mimeType);
+        parts.push(part ?? { type: "text", text: `[image ${block.mimeType} is not supported]` });
+        break;
+      }
+      case "audio": {
+        const part = audioPart(block.data, block.mimeType);
+        parts.push(part ?? { type: "text", text: `[audio ${block.mimeType} is not supported]` });
+        break;
+      }
+      default:
+        parts.push({ type: "text", text: `[${(block as { type: string }).type} content is not supported by this agent]` });
+    }
+  }
+
+  if (textOverride !== undefined) {
+    const media = parts.filter((part) => part.type !== "text");
+    return media.length ? [{ type: "text", text: textOverride }, ...media] : textOverride;
+  }
+
+  if (parts.every((part) => part.type === "text")) {
+    return parts.map((part) => (part.type === "text" ? part.text : "")).join("\n\n").trim() || "(empty prompt)";
+  }
+  return parts;
+}
+
+/** Maps an ACP image block to the provider's inline data-URL shape. */
+function imagePart(data: string, mimeType: string): LlmContentPart | null {
+  if (!mimeType.toLowerCase().startsWith("image/")) return null;
+  return { type: "image_url", image_url: { url: `data:${mimeType};base64,${data}` } };
+}
+
+/** Maps an ACP audio block to the provider's `input_audio` shape. */
+function audioPart(data: string, mimeType: string): LlmContentPart | null {
+  const mime = mimeType.toLowerCase();
+  const format = mime === "audio/wav" || mime === "audio/x-wav" || mime === "audio/wave"
+    ? "wav"
+    : mime === "audio/mpeg" || mime === "audio/mp3"
+      ? "mp3"
+      : null;
+  return format ? { type: "input_audio", input_audio: { data, format } } : null;
 }
 
 export function systemMessage(cwd: string, skills: readonly Skill[] = []): LlmMessage {

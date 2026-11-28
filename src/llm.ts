@@ -18,10 +18,22 @@ export type LlmToolCall = {
   function: { name: string; arguments: string };
 };
 
+/** One part of a multimodal user message, in OpenAI Chat Completions shape. */
+export type LlmContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } }
+  | { type: "input_audio"; input_audio: { data: string; format: string } };
+
 /** One message of the conversation sent to the model. */
 export type LlmMessage = {
   role: LlmRole;
-  content: string | null;
+  /**
+   * Text, or an ordered list of text/image/audio parts.
+   *
+   * A string stays the common case so persisted transcripts from before
+   * multimodal prompts remain readable and compact.
+   */
+  content: string | LlmContentPart[] | null;
   tool_calls?: LlmToolCall[];
   /** Required on `tool` messages so the model can match results to calls. */
   tool_call_id?: string;

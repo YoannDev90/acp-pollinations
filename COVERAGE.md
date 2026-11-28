@@ -18,6 +18,7 @@ Legend: ✅ implemented, ❌ not implemented (optional in most cases).
 | `session/delete` | ✅ | aborts the turn and removes the file |
 | `session/close` | ✅ | cancels work and frees resources |
 | `session/prompt` | ✅ | tool loop, `maxTurnRequests` ceiling |
+| Prompt content blocks | ✅ | text, inline image, WAV/MP3 audio |
 | `session/cancel` | ✅ | aborts in-flight work |
 
 ## Configuration and modes

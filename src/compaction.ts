@@ -8,7 +8,7 @@ export async function summarizeTranscript(params: {
   signal: AbortSignal;
 }): Promise<string> {
   const request: LlmMessage[] = [
-    ...params.history,
+    ...params.history.map(withoutMedia),
     {
       role: "user",
       content: [
@@ -31,6 +31,22 @@ export async function summarizeTranscript(params: {
   }
 
   return text.trim();
+}
+
+/**
+ * Replaces inline media with placeholders before a summary request.
+ *
+ * The summary is already a lossy compression, and resending every attachment
+ * would defeat the point of compacting.
+ */
+function withoutMedia(message: LlmMessage): LlmMessage {
+  if (!Array.isArray(message.content)) return message;
+  return {
+    ...message,
+    content: message.content
+      .map((part) => (part.type === "text" ? part.text : `[${part.type} omitted]`))
+      .join("\n\n"),
+  };
 }
 
 export function shouldCompact(params: {

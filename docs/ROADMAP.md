@@ -2,18 +2,16 @@
 
 ## Priority candidates
 
-### Image support in prompts
+### Multimodal prompt follow-ups
 
-Support image attachments in ACP prompts when the selected Pollinations model
-accepts multimodal input.
+Inline image and audio prompt blocks are supported, including persistence and
+compaction stripping. Remaining work:
 
-- Translate ACP image content into the provider's expected message format.
-- Support local files through the existing workspace path restrictions.
-- Support image URLs only when explicitly allowed by the client or configuration.
-- Preserve image metadata when sessions are persisted and reloaded.
-- Report unsupported formats and oversized images clearly.
-- Add focused tests for local images, remote images, invalid input, and
-  non-vision models.
+- Reject oversized attachments before they reach the provider.
+- Detect models that do not accept a given modality and explain the mismatch.
+- Support remote image URLs only when explicitly allowed by the client or
+  configuration; today only inline `data` is forwarded.
+- Add focused tests for model capability mismatches.
 
 ### Git integration
 

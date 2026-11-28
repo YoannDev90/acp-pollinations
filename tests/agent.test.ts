@@ -2772,6 +2772,56 @@ describe("shutdown", () => {
   });
 });
 
+describe("multimodal prompts", () => {
+  it("advertises image and audio prompt support", async () => {
+    await withAgent([{ text: "ok" }], {}, async ({ harness }) => {
+      expect(harness.initializeResponse.agentCapabilities?.promptCapabilities).toEqual({
+        embeddedContext: true,
+        image: true,
+        audio: true,
+      });
+    });
+  });
+
+  it("forwards image and audio blocks as provider content parts", async () => {
+    await withAgent([{ text: "seen" }], {}, async ({ server, harness }) => {
+      await harness.prompt([
+        { type: "text", text: "describe this" },
+        { type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
+        { type: "audio", data: "UklGRg==", mimeType: "audio/wav" },
+      ]);
+
+      const user = server.requests[0]?.messages.at(-1);
+      expect(user?.role).toBe("user");
+      expect(user?.content).toEqual([
+        { type: "text", text: "describe this" },
+        { type: "image_url", image_url: { url: "data:image/png;base64,aW1hZ2U=" } },
+        { type: "input_audio", input_audio: { data: "UklGRg==", format: "wav" } },
+      ]);
+    });
+  });
+
+  it("keeps text-only prompts as a plain string", async () => {
+    await withAgent([{ text: "ok" }], {}, async ({ server, harness }) => {
+      await harness.prompt("just text");
+
+      const user = server.requests[0]?.messages.at(-1);
+      expect(user?.content).toBe("just text");
+    });
+  });
+
+  it("degrades an unsupported audio MIME type to a placeholder", async () => {
+    await withAgent([{ text: "ok" }], {}, async ({ server, harness }) => {
+      await harness.prompt([
+        { type: "audio", data: "AAAA", mimeType: "audio/ogg" },
+      ]);
+
+      const user = server.requests[0]?.messages.at(-1);
+      expect(user?.content).toBe("[audio audio/ogg is not supported]");
+    });
+  });
+});
+
 describe("promptToText", () => {
   it("joins blocks with a blank line and describes embedded resources", () => {
     expect(
@@ -2808,12 +2858,12 @@ describe("promptToText", () => {
     expect(text).toBe("--- file:///z.md (notes) ---");
   });
 
-  it("names a content block kind it cannot render", () => {
-    const text = promptToText([
-      // The ACP schema allows block kinds this agent never emits; render a
-      // visible placeholder rather than dropping the user's content silently.
-      { type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
-    ]);
-    expect(text).toBe("[image content is not supported by this agent]");
+  it("labels image and audio blocks for display", () => {
+    expect(
+      promptToText([
+        { type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
+        { type: "audio", data: "UklGRg==", mimeType: "audio/wav" },
+      ]),
+    ).toBe("[image image/png]\n\n[audio audio/wav]");
   });
 });

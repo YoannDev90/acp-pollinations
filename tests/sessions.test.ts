@@ -139,6 +139,18 @@ describe("createSessionStore", () => {
     await write("sess_history_item", { history: [42] });
     await write("sess_bad_role", { history: [{ role: "narrator", content: "hi" }] });
     await write("sess_bad_content", { history: [{ role: "user", content: 42 }] });
+    // Multimodal content must be a non-empty list of known, well-formed parts.
+    await write("sess_empty_parts", { history: [{ role: "user", content: [] }] });
+    await write("sess_part_scalar", { history: [{ role: "user", content: ["text"] }] });
+    await write("sess_part_unknown", {
+      history: [{ role: "user", content: [{ type: "video", url: "x" }] }],
+    });
+    await write("sess_part_bad_image", {
+      history: [{ role: "user", content: [{ type: "image_url", image_url: {} }] }],
+    });
+    await write("sess_part_bad_audio", {
+      history: [{ role: "user", content: [{ type: "input_audio", input_audio: { data: "x" } }] }],
+    });
     // `tool_calls` must be an array of well-formed calls; `tool_call_id` and
     // `reasoning_content` must be strings when present.
     await write("sess_calls_scalar", {
@@ -192,6 +204,27 @@ describe("createSessionStore", () => {
     expect(loaded?.mode).toBeUndefined();
     // An empty `tool_calls` array is dropped rather than kept as a no-op.
     expect(loaded?.history).toEqual(full.history);
+  });
+
+  it("round-trips multimodal history", async () => {
+    const dir = await withStoreDir();
+    const store = createSessionStore(dir);
+    const history: PersistedSession["history"] = [
+      { role: "system", content: "system prompt" },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "describe" },
+          { type: "image_url", image_url: { url: "data:image/png;base64,aW1hZ2U=" } },
+          { type: "input_audio", input_audio: { data: "UklGRg==", format: "wav" } },
+        ],
+      },
+    ];
+
+    await store.save(record({ id: "sess_media", history }));
+    const loaded = await store.load("sess_media");
+
+    expect(loaded?.history).toEqual(history);
   });
 
   it("drops an empty tool_calls array instead of keeping it", async () => {

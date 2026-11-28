@@ -154,6 +154,15 @@ front of the model and replays the transcript so the client can render it.
 - `session/close` / `session/resume` — free resources or reconnect without replay.
 - At most 200 sessions are kept, oldest first.
 
+## Prompts
+
+Prompt blocks may be text, images, or audio. Images are forwarded as inline
+`data:` URLs and WAV/MP3 audio as `input_audio`; a prompt stays a plain string
+when it has no media. Inline `data` is used only — a block's remote `uri` is
+never fetched. Unsupported audio formats degrade to a text placeholder so the
+turn continues, and the selected model must accept the modality or the provider
+error is reported.
+
 ## Tools
 
 All tools run inside the session workspace root set:

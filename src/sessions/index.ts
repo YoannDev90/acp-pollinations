@@ -2,7 +2,7 @@ import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import type { LlmMessage, LlmRole, LlmToolCall } from "../llm.js";
+import type { LlmContentPart, LlmMessage, LlmRole, LlmToolCall } from "../llm.js";
 
 /**
  * On-disk schema version, bumped whenever the record shape changes.
@@ -359,11 +359,12 @@ function parseMessage(value: unknown): LlmMessage | null {
 
   const raw = value as Record<string, unknown>;
   if (typeof raw.role !== "string" || !LLM_ROLES.has(raw.role)) return null;
-  if (raw.content !== null && typeof raw.content !== "string") return null;
+  const content = parseContent(raw.content);
+  if (content === undefined) return null;
 
   const message: LlmMessage = {
     role: raw.role as LlmRole,
-    content: raw.content,
+    content,
   };
 
   if (raw.tool_calls !== undefined) {
@@ -388,6 +389,45 @@ function parseMessage(value: unknown): LlmMessage | null {
   }
 
   return message;
+}
+
+/** Validates persisted content, including multimodal parts. */
+function parseContent(
+  value: unknown,
+): string | LlmContentPart[] | null | undefined {
+  if (value === null) return null;
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return undefined;
+
+  const parts: LlmContentPart[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null) return undefined;
+    const part = entry as Record<string, unknown>;
+
+    if (part.type === "text") {
+      if (typeof part.text !== "string") return undefined;
+      parts.push({ type: "text", text: part.text });
+      continue;
+    }
+    if (part.type === "image_url") {
+      const image = part.image_url as Record<string, unknown> | null | undefined;
+      if (typeof image?.url !== "string") return undefined;
+      parts.push({ type: "image_url", image_url: { url: image.url } });
+      continue;
+    }
+    if (part.type === "input_audio") {
+      const audio = part.input_audio as Record<string, unknown> | null | undefined;
+      if (typeof audio?.data !== "string" || typeof audio?.format !== "string") return undefined;
+      parts.push({
+        type: "input_audio",
+        input_audio: { data: audio.data, format: audio.format },
+      });
+      continue;
+    }
+    return undefined;
+  }
+
+  return parts.length > 0 ? parts : undefined;
 }
 
 function parseToolCall(value: unknown): LlmToolCall | null {

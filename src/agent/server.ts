@@ -47,7 +47,7 @@ import {
   ToolError,
   executeTool,
 } from "../tools/index.js";
-import { promptToText, rebaseHistory, systemMessage } from "../messages.js";
+import { promptToModelContent, promptToText, rebaseHistory, systemMessage } from "../messages.js";
 import {
   defaultSkillRoots,
   discoverSkills,
@@ -654,7 +654,7 @@ export function createPollinationsAgent(
       agentCapabilities: {
         auth: { logout: {} },
         loadSession: true,
-        promptCapabilities: { embeddedContext: true },
+        promptCapabilities: { embeddedContext: true, image: true, audio: true },
         mcpCapabilities: { http: true, sse: true },
         sessionCapabilities: { list: {}, delete: {}, close: {}, resume: {} },
       },
@@ -911,13 +911,13 @@ export function createPollinationsAgent(
         await notify({
           sessionUpdate: "user_message_chunk",
           messageId: nextMessageId(session),
-          content: { type: "text", text: message.content ?? "" },
+          content: { type: "text", text: historyText(message) },
         });
       } else if (message.role === "assistant" && message.content) {
         await notify({
           sessionUpdate: "agent_message_chunk",
           messageId: nextMessageId(session),
-          content: { type: "text", text: message.content },
+          content: { type: "text", text: historyText(message) },
         });
       }
     }
@@ -1571,6 +1571,14 @@ export function createPollinationsAgent(
     }
   }
 
+  /** Flattens restored multimodal content back into display text. */
+  function historyText(message: LlmMessage): string {
+    if (!Array.isArray(message.content)) return message.content ?? "";
+    return message.content
+      .map((part) => (part.type === "text" ? part.text : `[${part.type === "image_url" ? "image" : "audio"}]`))
+      .join("\n\n");
+  }
+
   /**
    * Echoes the user's prompt to the client and records it for the model.
    *
@@ -1586,7 +1594,10 @@ export function createPollinationsAgent(
   ): Promise<void> {
     const text = promptToText(prompt);
     const messageId = nextMessageId(session);
-    session.history.push({ role: "user", content: modelText ?? text });
+    session.history.push({
+      role: "user",
+      content: promptToModelContent(prompt, modelText),
+    });
 
     await notify({
       sessionUpdate: "user_message_chunk",

@@ -29,6 +29,7 @@ export { LlmError, PollinationsLlm } from "./llm.js";
 export type {
   LlmChatParams,
   LlmChunk,
+  LlmContentPart,
   LlmMessage,
   LlmRole,
   LlmToolCall,
