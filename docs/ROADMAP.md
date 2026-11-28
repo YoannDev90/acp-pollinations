@@ -2,6 +2,21 @@
 
 ## Priority candidates
 
+### ACP `session/load` replay completeness
+
+Text and inline media replay correctly, but the transcript is still a partial
+view of the original turn:
+
+- Replay `tool_call` and `tool_call_update` updates for persisted assistant
+  tool calls and their results. Today those messages are skipped.
+- Replay `agent_thought_chunk` from persisted `reasoning_content`; reasoning
+  is stored but never shown again after a reload.
+- Persist and replay compaction events with the same update, chunk, and patch
+  semantics required for live delivery.
+- Replay history when `session/load` hits a session that is still live. The
+  current early return returns the mode and option state without replaying the
+  conversation, although the client may be a fresh connection.
+
 ### Multimodal prompt follow-ups
 
 Inline image and audio prompt blocks are supported, including persistence and
