@@ -95,9 +95,9 @@ fails with `-32000` until a key is configured.
 
 ACP clients can also drive this flow: the agent advertises one
 `pollinations-api-key` authentication method. `authenticate` re-reads the
-sources above and enables new sessions; `logout` clears the in-memory key and
-blocks new sessions until `authenticate` runs again. The secret is never sent
-over the ACP connection.
+sources above and enables new sessions; `logout` drops the configured key and
+blocks new sessions until `authenticate` runs again. Already-open sessions keep
+their client. The secret is never sent over the ACP connection.
 
 ## Configuration
 
@@ -165,7 +165,7 @@ error is reported.
 
 ## Tools
 
-All tools run inside the session workspace root set:
+File and shell tools run inside the session workspace root set:
 
 | Tool          | Kind    | Mutating |
 | ------------- | ------- | -------- |
