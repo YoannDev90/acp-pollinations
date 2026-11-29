@@ -19,8 +19,11 @@ import { resolveInRoots } from "../paths.js";
 import { findSkill, readSkillBody } from "../skills.js";
 import type { Skill } from "../skills.js";
 import {
+  createSandboxTool,
+  deleteSandboxTool,
   deleteSiteTool,
   deploySiteTool,
+  listSandboxesTool,
   listSitesTool,
 } from "./hosting.js";
 import {
@@ -64,7 +67,10 @@ export type ToolName =
   | "upload_media"
   | "deploy_site"
   | "list_sites"
-  | "delete_site";
+  | "delete_site"
+  | "create_sandbox"
+  | "list_sandboxes"
+  | "delete_sandbox";
 
 /** A place in a file the client can open, to follow what the agent did. */
 export type ToolLocation = { path: string; line?: number };
@@ -485,6 +491,47 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       },
     },
   },
+  create_sandbox: {
+    kind: "other",
+    mutating: true,
+    title: () => "Create sandbox",
+    function: {
+      name: "create_sandbox",
+      description:
+        "Create an E2B sandbox billed through Pollinations. The key needs account:machines. A non-prepaid account is limited to a 600 second timeout; idle sandboxes pause automatically.",
+      parameters: {
+        type: "object",
+        properties: {
+          templateID: { type: "string", description: "E2B template id; defaults to pollinations" },
+          timeout: { type: "integer", description: "Lifetime in seconds" },
+        },
+      },
+    },
+  },
+  list_sandboxes: {
+    kind: "read",
+    mutating: false,
+    title: () => "List sandboxes",
+    function: {
+      name: "list_sandboxes",
+      description: "List the E2B sandboxes leased by this account.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  delete_sandbox: {
+    kind: "other",
+    mutating: true,
+    title: (input) => `Delete sandbox ${argText(input.id, "")}`,
+    function: {
+      name: "delete_sandbox",
+      description: "Delete one E2B sandbox by id, stopping its billing.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string", description: "Sandbox id" } },
+        required: ["id"],
+      },
+    },
+  },
   deploy_site: {
     kind: "other",
     mutating: true,
@@ -646,6 +693,12 @@ export async function executeTool(
         return await listSitesTool(input, ctx);
       case "delete_site":
         return await deleteSiteTool(input, ctx);
+      case "create_sandbox":
+        return await createSandboxTool(input, ctx);
+      case "list_sandboxes":
+        return await listSandboxesTool(input, ctx);
+      case "delete_sandbox":
+        return await deleteSandboxTool(input, ctx);
       default:
         return { output: `Unknown tool: ${name}`, isError: true };
     }

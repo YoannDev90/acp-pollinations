@@ -239,3 +239,101 @@ describe("delete_site", () => {
     expect(result.isError).toBe(true);
   });
 });
+
+describe("sandboxes", () => {
+  it("creates with a custom template and timeout", async () => {
+    const space = await workspace();
+    const server = await startFakeApiServer(() => ({
+      status: 201,
+      json: { sandboxID: "sbx_1", templateID: "base" },
+    }));
+    servers.push(server);
+    const result = await executeTool(
+      "create_sandbox",
+      { templateID: "base", timeout: 900 },
+      { ...space.ctx, apiBaseUrl: server.baseUrl, fetchImpl: fetch },
+    );
+    expect(result.output).toContain("sbx_1");
+    expect(JSON.parse(server.requests[0]!.body.toString())).toEqual({
+      templateID: "base",
+      timeout: 900,
+    });
+    expect(TOOL_DEFINITIONS.create_sandbox.title({})).toBe("Create sandbox");
+  });
+
+  it("creates with the defaults", async () => {
+    const space = await workspace();
+    const server = await startFakeApiServer(() => ({ status: 201, json: { sandboxID: "sbx_2" } }));
+    servers.push(server);
+    const result = await executeTool(
+      "create_sandbox",
+      {},
+      { ...space.ctx, apiBaseUrl: server.baseUrl, fetchImpl: fetch },
+    );
+    expect(result.output).toContain("sbx_2");
+  });
+
+  it("lists sandboxes and truncates a large answer", async () => {
+    const space = await workspace();
+    const server = await startFakeApiServer(() => ({
+      json: [{ sandboxID: "sbx_1", padding: "x".repeat(30_000) }],
+    }));
+    servers.push(server);
+    const result = await executeTool(
+      "list_sandboxes",
+      {},
+      { ...space.ctx, apiBaseUrl: server.baseUrl, fetchImpl: fetch },
+    );
+    expect(result.output).toContain("output truncated");
+    expect(result.output.length).toBeLessThan(20_100);
+    expect(TOOL_DEFINITIONS.list_sandboxes.title({})).toBe("List sandboxes");
+  });
+
+  it("requires an id before deleting", async () => {
+    const space = await workspace();
+    const result = await executeTool("delete_sandbox", {}, space.ctx);
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("requires `id`");
+  });
+
+  it("deletes a sandbox", async () => {
+    const space = await workspace();
+    const server = await startFakeApiServer(() => ({ json: { ok: true } }));
+    servers.push(server);
+    const result = await executeTool(
+      "delete_sandbox",
+      { id: "sbx_1" },
+      { ...space.ctx, apiBaseUrl: server.baseUrl, fetchImpl: fetch },
+    );
+    expect(result.output).toBe("Deleted sandbox sbx_1.");
+    expect(TOOL_DEFINITIONS.delete_sandbox.title({ id: "sbx_1" })).toBe("Delete sandbox sbx_1");
+  });
+
+  it("requires a key for every sandbox tool", async () => {
+    const space = await workspace();
+    for (const [name, input] of [
+      ["create_sandbox", {}],
+      ["list_sandboxes", {}],
+      ["delete_sandbox", { id: "sbx_1" }],
+    ] as const) {
+      const result = await executeTool(name, input, { ...space.ctx, apiKey: undefined });
+      expect(result.isError).toBe(true);
+    }
+  });
+
+  it("surfaces a sandbox permission error", async () => {
+    const space = await workspace();
+    const server = await startFakeApiServer(() => ({
+      status: 403,
+      json: { error: { code: "FORBIDDEN", message: "need scope" } },
+    }));
+    servers.push(server);
+    const result = await executeTool(
+      "create_sandbox",
+      {},
+      { ...space.ctx, apiBaseUrl: server.baseUrl, fetchImpl: fetch },
+    );
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("account:machines");
+  });
+});

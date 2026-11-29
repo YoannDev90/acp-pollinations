@@ -1,7 +1,14 @@
 import { readFile, readdir } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
 
-import { deleteSite, listSites, publishSite } from "../hosting.js";
+import {
+  createSandbox,
+  deleteSandbox,
+  deleteSite,
+  listSandboxes,
+  listSites,
+  publishSite,
+} from "../hosting.js";
 import type { SiteFile } from "../hosting.js";
 import { resolveInRoots } from "../paths.js";
 import { generationContext } from "./generation.js";
@@ -171,4 +178,59 @@ export async function deleteSiteTool(
 
 function textOf(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+export async function createSandboxTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const resolved = generationContext("create_sandbox", ctx);
+  if ("output" in resolved) return resolved;
+  const timeout = typeof input.timeout === "number" ? input.timeout : undefined;
+  const templateID = textOf(input.templateID);
+  const sandbox = await createSandbox({
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    ...(templateID ? { templateID } : {}),
+    ...(timeout !== undefined ? { timeout } : {}),
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+  });
+  return { output: clipText(JSON.stringify(sandbox, null, 2)) };
+}
+
+export async function listSandboxesTool(
+  _input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const resolved = generationContext("list_sandboxes", ctx);
+  if ("output" in resolved) return resolved;
+  const sandboxes = await listSandboxes({
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+  });
+  return { output: clipText(JSON.stringify(sandboxes, null, 2)) };
+}
+
+export async function deleteSandboxTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const resolved = generationContext("delete_sandbox", ctx);
+  if ("output" in resolved) return resolved;
+  const id = textOf(input.id);
+  if (!id) return { output: "delete_sandbox requires `id`.", isError: true };
+  await deleteSandbox(id, {
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+  });
+  return { output: `Deleted sandbox ${id}.` };
+}
+
+function clipText(value: string, max = 20_000): string {
+  return value.length <= max ? value : `${value.slice(0, max)}\n… output truncated`;
 }
