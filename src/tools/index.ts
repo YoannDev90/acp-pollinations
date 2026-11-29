@@ -1,6 +1,14 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { glob, open, readFile, readdir, stat, writeFile, mkdir } from "node:fs/promises";
+import {
+  glob,
+  open,
+  readFile,
+  readdir,
+  stat,
+  writeFile,
+  mkdir,
+} from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 import type {
@@ -19,6 +27,7 @@ import { ToolError } from "../errors.js";
 import { resolveInRoots } from "../paths.js";
 import { findSkill, readSkillBody } from "../skills.js";
 import type { Skill } from "../skills.js";
+import { maskSecrets } from "../utils/maskSecrets.js";
 import {
   createSandboxTool,
   deleteSandboxTool,
@@ -193,9 +202,15 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Absolute or cwd-relative file path" },
+          path: {
+            type: "string",
+            description: "Absolute or cwd-relative file path",
+          },
           line: { type: "integer", description: "1-based line to start from" },
-          limit: { type: "integer", description: "Maximum number of lines to return" },
+          limit: {
+            type: "integer",
+            description: "Maximum number of lines to return",
+          },
         },
         required: ["path"],
       },
@@ -212,8 +227,14 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Absolute or cwd-relative file path" },
-          content: { type: "string", description: "Full new content of the file" },
+          path: {
+            type: "string",
+            description: "Absolute or cwd-relative file path",
+          },
+          content: {
+            type: "string",
+            description: "Full new content of the file",
+          },
         },
         required: ["path", "content"],
       },
@@ -230,10 +251,16 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Absolute or cwd-relative file path" },
+          path: {
+            type: "string",
+            description: "Absolute or cwd-relative file path",
+          },
           old_text: { type: "string", description: "Exact text to replace" },
           new_text: { type: "string", description: "Replacement text" },
-          replace_all: { type: "boolean", description: "Replace every occurrence" },
+          replace_all: {
+            type: "boolean",
+            description: "Replace every occurrence",
+          },
         },
         required: ["path", "old_text", "new_text"],
       },
@@ -245,11 +272,15 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
     title: (input) => `List ${shortPath(input.path ?? ".")}`,
     function: {
       name: "list_dir",
-      description: "List the entries of a directory, one per line, with / for directories.",
+      description:
+        "List the entries of a directory, one per line, with / for directories.",
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Directory path; defaults to the workspace root" },
+          path: {
+            type: "string",
+            description: "Directory path; defaults to the workspace root",
+          },
         },
       },
     },
@@ -266,7 +297,10 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
         type: "object",
         properties: {
           pattern: { type: "string", description: "Glob pattern" },
-          path: { type: "string", description: "Directory to search; defaults to the workspace root" },
+          path: {
+            type: "string",
+            description: "Directory to search; defaults to the workspace root",
+          },
         },
         required: ["pattern"],
       },
@@ -283,10 +317,22 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       parameters: {
         type: "object",
         properties: {
-          pattern: { type: "string", description: "Regular expression to search for" },
-          path: { type: "string", description: "Directory to search; defaults to the workspace root" },
-          include: { type: "string", description: "Only search files whose name matches this glob" },
-          limit: { type: "integer", description: `Maximum matches to return (default ${MAX_MATCHES})` },
+          pattern: {
+            type: "string",
+            description: "Regular expression to search for",
+          },
+          path: {
+            type: "string",
+            description: "Directory to search; defaults to the workspace root",
+          },
+          include: {
+            type: "string",
+            description: "Only search files whose name matches this glob",
+          },
+          limit: {
+            type: "integer",
+            description: `Maximum matches to return (default ${MAX_MATCHES})`,
+          },
         },
         required: ["pattern"],
       },
@@ -314,7 +360,10 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       parameters: {
         type: "object",
         properties: {
-          name: { type: "string", description: "Skill name, as listed by `list_skills`" },
+          name: {
+            type: "string",
+            description: "Skill name, as listed by `list_skills`",
+          },
         },
         required: ["name"],
       },
@@ -649,9 +698,9 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
 };
 
 /** The OpenAI tool definitions sent to the model. */
-export const LLM_TOOLS: LlmToolDefinition[] = Object.values(TOOL_DEFINITIONS).map(
-  ({ function: fn }) => ({ type: "function", function: fn }),
-);
+export const LLM_TOOLS: LlmToolDefinition[] = Object.values(
+  TOOL_DEFINITIONS,
+).map(({ function: fn }) => ({ type: "function", function: fn }));
 
 /**
  * Runs one tool call on behalf of the model.
@@ -667,7 +716,10 @@ export async function executeTool(
   const binding = ctx.mcpTools?.get(name);
   if (binding) {
     if (binding.mutating && ctx.mode === "plan") {
-      return { output: "Plan mode: mutating tools are disabled.", isError: true };
+      return {
+        output: "Plan mode: mutating tools are disabled.",
+        isError: true,
+      };
     }
     if (binding.mutating) {
       const approved = await ctx.approve({
@@ -676,12 +728,16 @@ export async function executeTool(
         title: binding.title(input),
         rawInput: input,
       });
-      if (!approved) return { output: "The user rejected this operation.", isError: true };
+      if (!approved)
+        return { output: "The user rejected this operation.", isError: true };
     }
     try {
       return await binding.call(input);
     } catch (error) {
-      return { output: error instanceof Error ? error.message : String(error), isError: true };
+      return {
+        output: error instanceof Error ? error.message : String(error),
+        isError: true,
+      };
     }
   }
 
@@ -699,7 +755,8 @@ export async function executeTool(
       title: definition.title(input),
       rawInput: input,
     });
-    if (!approved) return { output: "The user rejected this operation.", isError: true };
+    if (!approved)
+      return { output: "The user rejected this operation.", isError: true };
   }
 
   try {
@@ -756,7 +813,10 @@ export async function executeTool(
         return { output: `Unknown tool: ${name}`, isError: true };
     }
   } catch (error) {
-    return { output: error instanceof Error ? error.message : String(error), isError: true };
+    return {
+      output: error instanceof Error ? error.message : String(error),
+      isError: true,
+    };
   }
 }
 
@@ -776,7 +836,9 @@ function shortPath(path: unknown): string {
  * `[object Object]` into the client's tool-call list.
  */
 function argText(value: unknown, fallback: string): string {
-  return typeof value === "string" || typeof value === "number" ? String(value) : fallback;
+  return typeof value === "string" || typeof value === "number"
+    ? String(value)
+    : fallback;
 }
 
 function truncate(value: string, max: number): string {
@@ -830,7 +892,10 @@ async function readSkillTool(
   const skills = ctx.skills ?? [];
   const skill = findSkill(skills, name);
   if (!skill) {
-    const available = skills.slice(0, MAX_LISTED_SKILLS).map((entry) => entry.name).join(", ");
+    const available = skills
+      .slice(0, MAX_LISTED_SKILLS)
+      .map((entry) => entry.name)
+      .join(", ");
     return {
       output: skills.length
         ? `Unknown skill "${name}". Available: ${available}`
@@ -840,7 +905,10 @@ async function readSkillTool(
   }
 
   try {
-    return { output: await readSkillBody(skill), locations: [{ path: skill.path }] };
+    return {
+      output: await readSkillBody(skill),
+      locations: [{ path: skill.path }],
+    };
   } catch (error) {
     return {
       output: `Could not read skill "${skill.name}": ${
@@ -896,12 +964,17 @@ async function readLocalFile(path: string): Promise<string> {
     if (error instanceof ToolError) throw error;
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") throw new ToolError(`File not found: ${path}`);
-    if (code === "EISDIR") throw new ToolError(`${path} is a directory, use list_dir instead`);
+    if (code === "EISDIR")
+      throw new ToolError(`${path} is a directory, use list_dir instead`);
     throw error;
   }
 }
 
-function applyLineWindow(content: string, line?: number, limit?: number): string {
+function applyLineWindow(
+  content: string,
+  line?: number,
+  limit?: number,
+): string {
   if (line === undefined && limit === undefined) return content;
   const lines = content.split("\n");
   const start = Math.max(0, (line ?? 1) - 1);
@@ -931,7 +1004,10 @@ async function writeFileTool(
   }
 
   return {
-    output: oldText === null ? `Created ${path} (${content.length} bytes)` : `Updated ${path} (${content.length} bytes)`,
+    output:
+      oldText === null
+        ? `Created ${path} (${content.length} bytes)`
+        : `Updated ${path} (${content.length} bytes)`,
     locations: [{ path }],
     diff: { path, oldText, newText: content },
   };
@@ -962,7 +1038,10 @@ async function editFileTool(
     current = await readLocalFile(path);
   }
   const occurrences = current.split(oldText).length - 1;
-  if (occurrences === 0) throw new ToolError(`\`${truncate(oldText, 80)}\` was not found in ${path}`);
+  if (occurrences === 0)
+    throw new ToolError(
+      `\`${truncate(oldText, 80)}\` was not found in ${path}`,
+    );
   if (occurrences > 1 && !replaceAll) {
     throw new ToolError(
       `\`${truncate(oldText, 80)}\` appears ${occurrences} times in ${path}; add more surrounding context or set replace_all`,
@@ -1009,7 +1088,10 @@ async function listDirTool(
   input: Record<string, unknown>,
   ctx: ToolContext,
 ): Promise<ToolExecutionResult> {
-  const path = input.path === undefined ? resolve(ctx.cwd) : await resolveInRoots(input.path, ctx);
+  const path =
+    input.path === undefined
+      ? resolve(ctx.cwd)
+      : await resolveInRoots(input.path, ctx);
 
   let entries;
   try {
@@ -1022,7 +1104,11 @@ async function listDirTool(
   }
 
   const lines = entries
-    .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
+    .sort(
+      (a, b) =>
+        Number(b.isDirectory()) - Number(a.isDirectory()) ||
+        a.name.localeCompare(b.name),
+    )
     .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name));
 
   return {
@@ -1038,12 +1124,18 @@ async function globTool(
   const pattern = typeof input.pattern === "string" ? input.pattern.trim() : "";
   if (!pattern) throw new ToolError("A non-empty `pattern` is required");
 
-  const root = input.path === undefined ? resolve(ctx.cwd) : await resolveInRoots(input.path, ctx);
+  const root =
+    input.path === undefined
+      ? resolve(ctx.cwd)
+      : await resolveInRoots(input.path, ctx);
   const matches: string[] = [];
 
   // `fs.promises.glob` walks the tree for us; `exclude` keeps vendored and
   // build directories out of the results.
-  for await (const candidate of glob(pattern, { cwd: root, exclude: shouldSkipPath })) {
+  for await (const candidate of glob(pattern, {
+    cwd: root,
+    exclude: shouldSkipPath,
+  })) {
     if (matches.length >= MAX_GLOB_RESULTS) break;
     matches.push(resolve(root, candidate));
   }
@@ -1067,18 +1159,32 @@ async function grepTool(
   try {
     expression = new RegExp(pattern, "g");
   } catch (error) {
-    throw new ToolError(`Invalid regular expression: ${(error as Error).message}`);
+    throw new ToolError(
+      `Invalid regular expression: ${(error as Error).message}`,
+    );
   }
 
-  const root = input.path === undefined ? resolve(ctx.cwd) : await resolveInRoots(input.path, ctx);
-  const include = typeof input.include === "string" && input.include ? globToRegExp(input.include) : null;
-  const limit = typeof input.limit === "number" && input.limit > 0 ? Math.min(input.limit, 200) : MAX_MATCHES;
+  const root =
+    input.path === undefined
+      ? resolve(ctx.cwd)
+      : await resolveInRoots(input.path, ctx);
+  const include =
+    typeof input.include === "string" && input.include
+      ? globToRegExp(input.include)
+      : null;
+  const limit =
+    typeof input.limit === "number" && input.limit > 0
+      ? Math.min(input.limit, 200)
+      : MAX_MATCHES;
 
   const matches: string[] = [];
   const locations: ToolLocation[] = [];
   let truncated = false;
 
-  outer: for await (const candidate of glob("**/*", { cwd: root, exclude: shouldSkipPath })) {
+  outer: for await (const candidate of glob("**/*", {
+    cwd: root,
+    exclude: shouldSkipPath,
+  })) {
     const path = resolve(root, candidate);
     if (include && !include.test(candidate)) continue;
 
@@ -1135,7 +1241,9 @@ async function readTextIfSafe(path: string): Promise<string | null> {
  * directories out of both `glob` and `grep` results.
  */
 function shouldSkipPath(fileName: string): boolean {
-  return fileName.split(/[\\/]/).some((segment) => SKIP_DIRECTORIES.has(segment));
+  return fileName
+    .split(/[\\/]/)
+    .some((segment) => SKIP_DIRECTORIES.has(segment));
 }
 
 /** Translates a glob pattern into an anchored regular expression. */
@@ -1330,7 +1438,9 @@ async function bashTool(
   const command = typeof input.command === "string" ? input.command.trim() : "";
   if (!command) throw new ToolError("A non-empty `command` is required");
 
-  process.stderr.write(`Pollinations: bash session=${ctx.sessionId} command=${truncate(command, 120)}\n`);
+  process.stderr.write(
+    `Pollinations: bash session=${ctx.sessionId} command=${truncate(command, 120)}\n`,
+  );
 
   const run = ctx.clientCapabilities?.terminal
     ? runViaClientTerminal
@@ -1338,20 +1448,28 @@ async function bashTool(
 
   const result = await run(command, ctx);
 
-  const status = result.exitCode === 0 ? "succeeded" : `failed with exit code ${result.exitCode}`;
+  const status =
+    result.exitCode === 0
+      ? "succeeded"
+      : `failed with exit code ${result.exitCode}`;
   return {
-    output: clip(
-      `$ ${command}\n${result.output}\n[command ${status}]`.trim(),
-    ),
+    output: clip(`$ ${command}\n${result.output}\n[command ${status}]`.trim()),
     isError: result.exitCode !== 0,
     ...(result.terminalId ? { terminalId: result.terminalId } : {}),
   };
 }
 
-type CommandResult = { output: string; exitCode: number | null; terminalId?: string };
+type CommandResult = {
+  output: string;
+  exitCode: number | null;
+  terminalId?: string;
+};
 
 /** Executes through the client's `terminal/*` methods, when advertised. */
-async function runViaClientTerminal(command: string, ctx: ToolContext): Promise<CommandResult> {
+async function runViaClientTerminal(
+  command: string,
+  ctx: ToolContext,
+): Promise<CommandResult> {
   const handle = await ctx.client.createTerminal({
     sessionId: ctx.sessionId,
     command: "/bin/sh",
@@ -1370,7 +1488,13 @@ async function runViaClientTerminal(command: string, ctx: ToolContext): Promise<
     try {
       const exit = await handle.waitForExit();
       const output = await handle.currentOutput();
-      return { output: output.output, exitCode: exit.exitCode ?? null, terminalId: handle.id };
+      // Mask any secrets that may have appeared in the command output
+      const maskedOutput = maskSecrets(output.output);
+      return {
+        output: maskedOutput,
+        exitCode: exit.exitCode ?? null,
+        terminalId: handle.id,
+      };
     } finally {
       clearTimeout(killTimer);
     }
@@ -1400,7 +1524,8 @@ function runLocally(command: string, ctx: ToolContext): Promise<CommandResult> {
     let output = "";
     const collect = (chunk: Buffer) => {
       output += chunk.toString("utf8");
-      if (output.length > MAX_OUTPUT_CHARS * 2) output = output.slice(-MAX_OUTPUT_CHARS);
+      if (output.length > MAX_OUTPUT_CHARS * 2)
+        output = output.slice(-MAX_OUTPUT_CHARS);
     };
     child.stdout.on("data", collect);
     child.stderr.on("data", collect);
@@ -1437,7 +1562,9 @@ function runLocally(command: string, ctx: ToolContext): Promise<CommandResult> {
     child.on("close", (code) => {
       clearTimeout(timer);
       ctx.signal.removeEventListener("abort", onAbort);
-      resolvePromise({ output, exitCode: code });
+      // Mask any secrets that may have appeared in the command output
+      const maskedOutput = maskSecrets(output);
+      resolvePromise({ output: maskedOutput, exitCode: code });
     });
     child.on("error", (error) => {
       clearTimeout(timer);

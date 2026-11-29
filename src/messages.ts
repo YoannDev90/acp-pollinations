@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 import type { LlmContentPart, LlmMessage } from "./llm.js";
+import { maskSecrets } from "./utils/maskSecrets.js";
 import { renderSkillsIndex } from "./skills.js";
 import type { Skill } from "./skills.js";
 
@@ -12,14 +13,16 @@ export function promptToText(blocks: ContentBlock[]): string {
   for (const block of blocks) {
     switch (block.type) {
       case "text":
-        parts.push(block.text);
+        parts.push(maskSecrets(block.text));
         break;
-      case "resource":
-        parts.push(
-          `--- ${block.resource.uri} ---\n` +
-            ("text" in block.resource ? block.resource.text : "(binary resource)"),
-        );
+      case "resource": {
+        const resourceText =
+          "text" in block.resource
+            ? maskSecrets(block.resource.text)
+            : "(binary resource)";
+        parts.push(`--- ${block.resource.uri} ---\n${resourceText}`);
         break;
+      }
       case "resource_link":
         parts.push(`--- ${block.uri} (${block.name}) ---`);
         break;
@@ -34,7 +37,7 @@ export function promptToText(blocks: ContentBlock[]): string {
     }
   }
 
-  return parts.join("\n\n").trim() || "(empty prompt)";
+  return maskSecrets(parts.join("\n\n").trim() || "(empty prompt)");
 }
 
 /**
@@ -57,14 +60,15 @@ export function promptToModelContent(
   for (const block of blocks) {
     switch (block.type) {
       case "text":
-        if (block.text) parts.push({ type: "text", text: block.text });
+        if (block.text) parts.push({ type: "text", text: maskSecrets(block.text) });
         break;
       case "resource":
         parts.push({
           type: "text",
-          text:
+          text: maskSecrets(
             `--- ${block.resource.uri} ---\n` +
-            ("text" in block.resource ? block.resource.text : "(binary resource)"),
+              ("text" in block.resource ? block.resource.text : "(binary resource)"),
+          ),
         });
         break;
       case "resource_link":
@@ -279,7 +283,10 @@ export function rebaseHistory(
   const rebased =
     hasSystem && resolve(previousCwd) === resolve(cwd)
       ? history
-      : [systemMessage(cwd, skills), ...(hasSystem ? history.slice(1) : history)];
+      : [
+          systemMessage(cwd, skills),
+          ...(hasSystem ? history.slice(1) : history),
+        ];
   // Reasoning models require `reasoning_content` on every earlier assistant
   // message. Older persisted sessions may lack it, so backfill an empty value.
   return rebased.map((message) =>

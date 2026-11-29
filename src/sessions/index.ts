@@ -1,10 +1,19 @@
-import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
 
 import type { LlmContentPart, LlmMessage, LlmRole, LlmToolCall } from "../llm.js";
+import { maskSecrets } from "../utils/maskSecrets.js";
 
 /**
  * On-disk schema version, bumped for incompatible record changes.
@@ -187,13 +196,16 @@ export function createSessionStore(dir?: string): SessionStore {
 
       await mkdir(dir, { recursive: true });
 
+      // Mask any secrets before persisting the session transcript
+      const maskedRecord = maskSecrets(record);
+
       // Write-then-rename, so a kill mid-save leaves the previous record
       // readable instead of leaving a truncated file behind.
       const target = fileFor(record.id);
       const temp = `${target}.tmp`;
       await writeFile(
         temp,
-        JSON.stringify({ version: SESSION_RECORD_VERSION, ...record }),
+        JSON.stringify({ version: SESSION_RECORD_VERSION, ...maskedRecord }),
         "utf8",
       );
       await rename(temp, target);
@@ -224,21 +236,30 @@ export function createSessionStore(dir?: string): SessionStore {
         if (!name.endsWith(".json")) continue;
         const path = join(dir, name);
         try {
-          const [raw, stats] = await Promise.all([readFile(path, "utf8"), stat(path)]);
+          const [raw, stats] = await Promise.all([
+            readFile(path, "utf8"),
+            stat(path),
+          ]);
           const record = parseRecord(raw);
           if (!record) continue;
           if (options.cwd && !belongsTo(record, options.cwd)) continue;
-          stored.push({ ...record, updatedAt: new Date(stats.mtimeMs).toISOString() });
+          stored.push({
+            ...record,
+            updatedAt: new Date(stats.mtimeMs).toISOString(),
+          });
         } catch {
           // Removed or unreadable between `readdir` and the read: not listable.
         }
       }
 
       // Newest first, so the page a client asks for is the one it wants.
-      stored.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+      stored.sort((left, right) =>
+        right.updatedAt.localeCompare(left.updatedAt),
+      );
 
       const offset = decodeCursor(options.cursor);
-      const limit = options.limit && options.limit > 0 ? options.limit : LIST_PAGE_SIZE;
+      const limit =
+        options.limit && options.limit > 0 ? options.limit : LIST_PAGE_SIZE;
       const page = stored.slice(offset, offset + limit);
       const after = offset + page.length;
 
@@ -327,7 +348,8 @@ function parseRecord(raw: string): PersistedSession | null {
   if (record.version !== SESSION_RECORD_VERSION) return null;
   if (!isSafeId(record.id)) return null;
   if (typeof record.cwd !== "string" || record.cwd.length === 0) return null;
-  if (typeof record.model !== "string" || record.model.length === 0) return null;
+  if (typeof record.model !== "string" || record.model.length === 0)
+    return null;
 
   const roots = parseStringArray(record.roots);
   if (!roots || roots.length === 0) return null;
@@ -340,23 +362,32 @@ function parseRecord(raw: string): PersistedSession | null {
     cwd: record.cwd,
     roots,
     model: record.model,
-    title: typeof record.title === "string" && record.title.length > 0 ? record.title : undefined,
+    title:
+      typeof record.title === "string" && record.title.length > 0
+        ? record.title
+        : undefined,
     reasoningLevel:
-      typeof record.reasoningLevel === "string" && record.reasoningLevel.length > 0
+      typeof record.reasoningLevel === "string" &&
+      record.reasoningLevel.length > 0
         ? record.reasoningLevel
         : undefined,
-    mode: typeof record.mode === "string" && record.mode.length > 0 ? record.mode : undefined,
+    mode:
+      typeof record.mode === "string" && record.mode.length > 0
+        ? record.mode
+        : undefined,
     compactionEnabled:
       typeof record.compactionEnabled === "boolean" ? record.compactionEnabled : undefined,
     allowedTools: parseStringArray(record.allowedTools) ?? [],
     deniedTools: parseStringArray(record.deniedTools) ?? [],
     messageCounter:
-      typeof record.messageCounter === "number" && Number.isFinite(record.messageCounter)
+      typeof record.messageCounter === "number" &&
+      Number.isFinite(record.messageCounter)
         ? Math.max(0, Math.trunc(record.messageCounter))
         : 0,
     // Optional, so records written before it existed still load.
     lastPromptTokens:
-      typeof record.lastPromptTokens === "number" && Number.isFinite(record.lastPromptTokens)
+      typeof record.lastPromptTokens === "number" &&
+      Number.isFinite(record.lastPromptTokens)
         ? Math.max(0, Math.trunc(record.lastPromptTokens))
         : 0,
     history,
@@ -438,7 +469,11 @@ function parseMessage(value: unknown): LlmMessage | null {
   }
 
   if (raw.reasoning_content !== undefined) {
-    if (raw.reasoning_content !== null && typeof raw.reasoning_content !== "string") return null;
+    if (
+      raw.reasoning_content !== null &&
+      typeof raw.reasoning_content !== "string"
+    )
+      return null;
     message.reasoning_content = raw.reasoning_content;
   }
 
@@ -489,9 +524,17 @@ function parseToolCall(value: unknown): LlmToolCall | null {
 
   const raw = value as Record<string, unknown>;
   const fn = raw.function as Record<string, unknown> | null | undefined;
-  if (typeof raw.id !== "string" || typeof fn?.name !== "string" || typeof fn.arguments !== "string") {
+  if (
+    typeof raw.id !== "string" ||
+    typeof fn?.name !== "string" ||
+    typeof fn.arguments !== "string"
+  ) {
     return null;
   }
 
-  return { id: raw.id, type: "function", function: { name: fn.name, arguments: fn.arguments } };
+  return {
+    id: raw.id,
+    type: "function",
+    function: { name: fn.name, arguments: fn.arguments },
+  };
 }
