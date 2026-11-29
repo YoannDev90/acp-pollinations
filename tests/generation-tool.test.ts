@@ -220,6 +220,71 @@ describe("edit_image", () => {
   });
 });
 
+describe("list_media_models", () => {
+  it("lists a media catalogue without a key", async () => {
+    const server = await startFakeApiServer(() => ({
+      json: [
+        { name: "model-a", title: "Model A", publisher: "Pub", health: { status: "healthy" } },
+      ],
+    }));
+    servers.push(server);
+    const result = await executeTool(
+      "list_media_models",
+      { category: "images" },
+      await context({ apiKey: undefined, apiBaseUrl: server.baseUrl, fetchImpl: fetch }),
+    );
+    expect(result.isError).toBeUndefined();
+    expect(result.output).toContain("Image models (1):");
+    expect(result.output).toContain("Model A (model-a)");
+    expect(server.requests[0]!.url).toBe("/image/models");
+    expect(server.requests[0]!.headers.authorization).toBeUndefined();
+    expect(TOOL_DEFINITIONS.list_media_models.title({ category: "image" })).toBe("List image models");
+  });
+
+  it("requires a known category", async () => {
+    for (const category of ["text", 42]) {
+      const result = await executeTool(
+        "list_media_models",
+        { category },
+        await context(),
+      );
+      expect(result.isError).toBe(true);
+      expect(result.output).toContain("requires `category`");
+    }
+  });
+
+  it("defaults to the public API host", async () => {
+    let requested = "";
+    const fetchImpl = (async (input: string | URL) => {
+      requested = String(input);
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+    const result = await executeTool(
+      "list_media_models",
+      { category: "image" },
+      await context({ apiBaseUrl: undefined, fetchImpl }),
+    );
+    expect(result.isError).toBeUndefined();
+    expect(requested).toBe("https://gen.pollinations.ai/image/models");
+    expect(result.output).toBe("No image models are available.");
+  });
+
+  it("surfaces a catalogue failure", async () => {
+    const server = await startFakeApiServer(() => ({
+      status: 500,
+      json: { error: { message: "down" } },
+    }));
+    servers.push(server);
+    const result = await executeTool(
+      "list_media_models",
+      { category: "video" },
+      await context({ apiBaseUrl: server.baseUrl, fetchImpl: fetch }),
+    );
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("Note: The model catalogue request failed (500): down");
+  });
+});
+
 describe("media generation tools", () => {
   const cases: Array<{
     name: "generate_video" | "generate_audio" | "generate_3d";

@@ -10,6 +10,7 @@ import {
   uploadMedia,
 } from "../media.js";
 import type { MediaKind } from "../media.js";
+import { fetchMediaCatalog, formatMediaCatalog, parseMediaCategory } from "../media-catalog.js";
 import { resolveInRoots } from "../paths.js";
 import type { ToolContext, ToolExecutionResult } from "./index.js";
 
@@ -248,6 +249,30 @@ function embeddingInput(value: unknown): string | string[] | null {
 
 function transcriptText(payload: Record<string, unknown>): string {
   return typeof payload.text === "string" ? payload.text : clipText(JSON.stringify(payload, null, 2));
+}
+
+/** Lists the models a media family exposes, without spending Pollen. */
+export async function listMediaModelsTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const category = typeof input.category === "string" ? parseMediaCategory(input.category) : null;
+  if (!category) {
+    return {
+      output: "list_media_models requires `category`: image, video, audio, 3d, or embedding.",
+      isError: true,
+    };
+  }
+  const report = await fetchMediaCatalog(category, {
+    baseUrl: ctx.apiBaseUrl ?? "https://gen.pollinations.ai",
+    ...(ctx.apiKey ? { apiKey: ctx.apiKey } : {}),
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+  });
+  return {
+    output: formatMediaCatalog(report),
+    ...(report.models.length === 0 && report.errors.length > 0 ? { isError: true } : {}),
+  };
 }
 
 function clipText(value: string, max = 20_000): string {

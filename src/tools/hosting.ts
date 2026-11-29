@@ -5,9 +5,13 @@ import {
   createSandbox,
   deleteSandbox,
   deleteSite,
+  getSandboxLogs,
+  getSandboxMetrics,
   listSandboxes,
   listSites,
+  pauseSandbox,
   publishSite,
+  setSandboxTimeout,
 } from "../hosting.js";
 import type { SiteFile } from "../hosting.js";
 import { resolveInRoots } from "../paths.js";
@@ -235,6 +239,85 @@ export async function deleteSandboxTool(
     pace: ctx.pace,
   });
   return { output: `Deleted sandbox ${id}.` };
+}
+
+export async function sandboxLogsTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const resolved = generationContext("sandbox_logs", ctx);
+  if ("output" in resolved) return resolved;
+  const id = textOf(input.id);
+  if (!id) return { output: "sandbox_logs requires `id`.", isError: true };
+  const logs = await getSandboxLogs(id, {
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+    pace: ctx.pace,
+  });
+  return { output: clipText(logs.trim() || "(no logs)") };
+}
+
+export async function sandboxMetricsTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const resolved = generationContext("sandbox_metrics", ctx);
+  if ("output" in resolved) return resolved;
+  const id = textOf(input.id);
+  if (!id) return { output: "sandbox_metrics requires `id`.", isError: true };
+  const metrics = await getSandboxMetrics(id, {
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+    pace: ctx.pace,
+  });
+  return { output: clipText(metrics.trim() || "(no metrics)") };
+}
+
+export async function pauseSandboxTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const resolved = generationContext("pause_sandbox", ctx);
+  if ("output" in resolved) return resolved;
+  const id = textOf(input.id);
+  if (!id) return { output: "pause_sandbox requires `id`.", isError: true };
+  await pauseSandbox(id, {
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+    pace: ctx.pace,
+  });
+  return { output: `Paused sandbox ${id}.` };
+}
+
+export async function setSandboxTimeoutTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const resolved = generationContext("set_sandbox_timeout", ctx);
+  if ("output" in resolved) return resolved;
+  const id = textOf(input.id);
+  if (!id) return { output: "set_sandbox_timeout requires `id`.", isError: true };
+  const timeout = input.timeout;
+  if (typeof timeout !== "number" || !Number.isInteger(timeout) || timeout <= 0) {
+    return {
+      output: "set_sandbox_timeout requires `timeout` as a positive integer number of seconds.",
+      isError: true,
+    };
+  }
+  await setSandboxTimeout(id, timeout, {
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+    pace: ctx.pace,
+  });
+  return { output: `Set sandbox ${id} timeout to ${timeout} seconds.` };
 }
 
 function clipText(value: string, max = 20_000): string {

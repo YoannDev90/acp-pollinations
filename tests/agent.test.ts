@@ -2679,6 +2679,107 @@ describe("slash commands", () => {
     });
   });
 
+  it("lists media models through /models", async () => {
+    const fetchImpl = (async (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith("/v1/models")) {
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      expect(url).toContain("/image/models");
+      return new Response(
+        JSON.stringify([
+          { name: "model-a", title: "Model A", publisher: "Pub", health: { status: "healthy" } },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      await harness.prompt("/models");
+      expect(agentText(harness.updates)).toContain("Usage: /models");
+
+      const afterUsage = agentText(harness.updates).length;
+      await harness.prompt("/models text");
+      expect(agentText(harness.updates).slice(afterUsage)).toContain(
+        "Text models are listed and switched with /model.",
+      );
+
+      const afterText = agentText(harness.updates).length;
+      await harness.prompt("/models nope");
+      expect(agentText(harness.updates).slice(afterText)).toContain('Unknown category "nope"');
+
+      const afterUnknown = agentText(harness.updates).length;
+      await harness.prompt("/models images");
+      const listed = agentText(harness.updates).slice(afterUnknown);
+      expect(listed).toContain("Image models (1):");
+      expect(listed).toContain("Model A (model-a)");
+
+      await harness.ctx.request("logout", {});
+      const afterLogout = agentText(harness.updates).length;
+      await harness.prompt("/models image");
+      expect(agentText(harness.updates).slice(afterLogout)).toContain("Image models (1):");
+    }, { agent: { fetchImpl } });
+  });
+
+  it("reports model health through /model-status", async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith("/v1/models")) {
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      urls.push(url);
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              model: "model-a",
+              event_type: "generate.text",
+              is_rollup: 1,
+              total_requests: 2,
+              status_2xx: 1,
+              errors_5xx: 1,
+              latency_p95_ms: 25,
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      await harness.prompt("/model-status");
+      expect(agentText(harness.updates)).toContain("Model health (last 60 min, 1 model):");
+      expect(urls[0]).toContain("/models/status?minutes=60");
+
+      const afterDefault = agentText(harness.updates).length;
+      await harness.prompt("/model-status 90");
+      expect(agentText(harness.updates).slice(afterDefault)).toContain(
+        "Model health (last 90 min, 1 model):",
+      );
+      expect(urls[1]).toContain("/models/status?minutes=90");
+
+      for (const arg of ["0", "10081", "nope"]) {
+        const before = agentText(harness.updates).length;
+        await harness.prompt(`/model-status ${arg}`);
+        expect(agentText(harness.updates).slice(before)).toContain(
+          "Usage: /model-status [minutes]",
+        );
+      }
+
+      await harness.ctx.request("logout", {});
+      const afterLogout = agentText(harness.updates).length;
+      await harness.prompt("/model-status");
+      expect(agentText(harness.updates).slice(afterLogout)).toContain("Model health");
+    }, { agent: { fetchImpl } });
+  });
+
   it("switches mode and reports the change to the client", async () => {
     await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
       // No argument: the command reports rather than switches.

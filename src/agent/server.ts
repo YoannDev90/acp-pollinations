@@ -44,6 +44,13 @@ import {
 } from "../models.js";
 import type { CatalogModel } from "../models.js";
 import {
+  MEDIA_CATEGORIES,
+  fetchMediaCatalog,
+  formatMediaCatalog,
+  parseMediaCategory,
+} from "../media-catalog.js";
+import { fetchModelStatus, formatModelStatus } from "../model-status.js";
+import {
   fetchAccountReport,
   fetchConnections,
   fetchQuestReport,
@@ -541,6 +548,28 @@ export function createPollinationsAgent(
         return `Switched model to ${session.model}.`;
       },
     },
+    models: {
+      description: "List media models by category",
+      takesArg: true,
+      run: async ({ arg }) => {
+        if (!arg) {
+          return `Usage: /models ${MEDIA_CATEGORIES.join("|")}. Text models are managed by /model.`;
+        }
+        if (arg.trim().toLowerCase() === "text") {
+          return "Text models are listed and switched with /model.";
+        }
+        const category = parseMediaCategory(arg);
+        if (!category) {
+          return `Unknown category "${arg}". Available: ${MEDIA_CATEGORIES.join(", ")}.`;
+        }
+        const report = await fetchMediaCatalog(category, {
+          baseUrl: config.baseUrl,
+          ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+          fetchImpl: options.fetchImpl,
+        });
+        return formatMediaCatalog(report);
+      },
+    },
     mode: {
       description: "Show or switch Build/Plan/Ask",
       takesArg: true,
@@ -627,6 +656,23 @@ export function createPollinationsAgent(
         });
         lines.push(formatAccountReport(report));
         return lines.join("\n");
+      },
+    },
+    "model-status": {
+      description: "Show model health from /models/status",
+      takesArg: true,
+      run: async ({ arg }) => {
+        const minutes = arg ? Number(arg) : 60;
+        if (arg && (!Number.isInteger(minutes) || minutes < 1 || minutes > 10_080)) {
+          return "Usage: /model-status [minutes], where minutes is an integer from 1 to 10080.";
+        }
+        const report = await fetchModelStatus({
+          baseUrl: config.baseUrl,
+          ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+          fetchImpl: options.fetchImpl,
+          minutes,
+        });
+        return formatModelStatus(report);
       },
     },
     quests: {

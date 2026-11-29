@@ -5,9 +5,13 @@ import {
   createSandbox,
   deleteSandbox,
   deleteSite,
+  getSandboxLogs,
+  getSandboxMetrics,
   listSandboxes,
   listSites,
+  pauseSandbox,
   publishSite,
+  setSandboxTimeout,
 } from "../src/hosting.js";
 import { startFakeApiServer } from "./helpers/fake-api-server.js";
 import type { FakeApiServer } from "./helpers/fake-api-server.js";
@@ -179,6 +183,52 @@ describe("sandboxes", () => {
     await expect(
       createSandbox({ baseUrl: server.baseUrl, apiKey: "sk_test", fetchImpl: fetch }),
     ).rejects.toThrow("invalid sandbox");
+  });
+
+  it("reads logs and metrics, pauses, and extends a lease", async () => {
+    const server = await fakeServer((request) => {
+      if (request.url.endsWith("/logs")) return { body: "line one\nline two\n" };
+      if (request.url.endsWith("/metrics")) return { body: '{"cpu":0.5}' };
+      return { body: "" };
+    });
+    const options = { baseUrl: server.baseUrl, apiKey: "sk_test", fetchImpl: fetch };
+
+    await expect(getSandboxLogs("sbx_1", options)).resolves.toBe("line one\nline two\n");
+    await expect(getSandboxMetrics("sbx_1", options)).resolves.toBe('{"cpu":0.5}');
+    await expect(pauseSandbox("sbx_1", options)).resolves.toBeUndefined();
+    await expect(setSandboxTimeout("sbx_1", 900, options)).resolves.toBeUndefined();
+
+    expect(server.requests.map((request) => [request.method, request.url])).toEqual([
+      ["GET", "/alpha/e2b/sandboxes/sbx_1/logs"],
+      ["GET", "/alpha/e2b/sandboxes/sbx_1/metrics"],
+      ["POST", "/alpha/e2b/sandboxes/sbx_1/pause"],
+      ["POST", "/alpha/e2b/sandboxes/sbx_1/timeout"],
+    ]);
+    expect(JSON.parse(server.requests[3]!.body.toString())).toEqual({ timeout: 900 });
+    expect(server.requests[0]!.headers.accept).toBe("text/plain");
+  });
+
+  it("keeps text failures readable", async () => {
+    const forbidden = await fakeServer(() => ({
+      status: 403,
+      json: { error: { message: "no machines" } },
+    }));
+    await expect(
+      getSandboxLogs("sbx_1", {
+        baseUrl: forbidden.baseUrl,
+        apiKey: "sk_test",
+        fetchImpl: fetch,
+      }),
+    ).rejects.toThrow(/account:machines/);
+
+    const down = await fakeServer(() => ({ status: 500, body: "upstream down" }));
+    await expect(
+      getSandboxMetrics("sbx_1", {
+        baseUrl: down.baseUrl,
+        apiKey: "sk_test",
+        fetchImpl: fetch,
+      }),
+    ).rejects.toThrow(/hosting request failed \(500\)\./);
   });
 
   it("lists and deletes sandboxes", async () => {

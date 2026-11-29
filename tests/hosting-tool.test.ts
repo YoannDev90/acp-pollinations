@@ -299,6 +299,70 @@ describe("sandboxes", () => {
     expect(TOOL_DEFINITIONS.list_sandboxes.title({})).toBe("List sandboxes");
   });
 
+  it("reads sandbox logs and metrics", async () => {
+    const space = await workspace();
+    const server = await startFakeApiServer((request) => ({
+      body: request.url.endsWith("/logs") ? "boot\nready\n" : '{"cpu":0.5}',
+    }));
+    servers.push(server);
+    const ctx = { ...space.ctx, apiBaseUrl: server.baseUrl, fetchImpl: fetch };
+
+    const logs = await executeTool("sandbox_logs", { id: "sbx_1" }, ctx);
+    expect(logs.output).toBe("boot\nready");
+    expect(TOOL_DEFINITIONS.sandbox_logs.title({ id: "sbx_1" })).toBe("Logs for sandbox sbx_1");
+
+    const metrics = await executeTool("sandbox_metrics", { id: "sbx_1" }, ctx);
+    expect(metrics.output).toBe('{"cpu":0.5}');
+    expect(TOOL_DEFINITIONS.sandbox_metrics.title({})).toBe("Metrics for sandbox <id>");
+  });
+
+  it("reports empty sandbox logs and metrics", async () => {
+    const space = await workspace();
+    const server = await startFakeApiServer(() => ({ body: "  " }));
+    servers.push(server);
+    const ctx = { ...space.ctx, apiBaseUrl: server.baseUrl, fetchImpl: fetch };
+
+    expect((await executeTool("sandbox_logs", { id: "sbx_1" }, ctx)).output).toBe("(no logs)");
+    expect((await executeTool("sandbox_metrics", { id: "sbx_1" }, ctx)).output).toBe("(no metrics)");
+  });
+
+  it("pauses a sandbox and extends its timeout", async () => {
+    const space = await workspace();
+    const server = await startFakeApiServer(() => ({ body: "" }));
+    servers.push(server);
+    const ctx = { ...space.ctx, apiBaseUrl: server.baseUrl, fetchImpl: fetch };
+
+    const paused = await executeTool("pause_sandbox", { id: "sbx_1" }, ctx);
+    expect(paused.output).toBe("Paused sandbox sbx_1.");
+    expect(TOOL_DEFINITIONS.pause_sandbox.title({ id: "sbx_1" })).toBe("Pause sandbox sbx_1");
+
+    const extended = await executeTool(
+      "set_sandbox_timeout",
+      { id: "sbx_1", timeout: 900 },
+      ctx,
+    );
+    expect(extended.output).toBe("Set sandbox sbx_1 timeout to 900 seconds.");
+    expect(JSON.parse(server.requests[1]!.body.toString())).toEqual({ timeout: 900 });
+    expect(TOOL_DEFINITIONS.set_sandbox_timeout.title({})).toBe("Set timeout for sandbox <id>");
+  });
+
+  it("requires ids and a positive timeout", async () => {
+    const space = await workspace();
+    for (const [name, input] of [
+      ["sandbox_logs", {}],
+      ["sandbox_metrics", {}],
+      ["pause_sandbox", {}],
+      ["set_sandbox_timeout", {}],
+      ["set_sandbox_timeout", { id: "sbx_1" }],
+      ["set_sandbox_timeout", { id: "sbx_1", timeout: 0 }],
+      ["set_sandbox_timeout", { id: "sbx_1", timeout: 1.5 }],
+      ["set_sandbox_timeout", { id: "sbx_1", timeout: "60" }],
+    ] as const) {
+      const result = await executeTool(name, input, space.ctx);
+      expect(result.isError).toBe(true);
+    }
+  });
+
   it("requires an id before deleting", async () => {
     const space = await workspace();
     const result = await executeTool("delete_sandbox", {}, space.ctx);
@@ -324,6 +388,10 @@ describe("sandboxes", () => {
     for (const [name, input] of [
       ["create_sandbox", {}],
       ["list_sandboxes", {}],
+      ["sandbox_logs", { id: "sbx_1" }],
+      ["sandbox_metrics", { id: "sbx_1" }],
+      ["pause_sandbox", { id: "sbx_1" }],
+      ["set_sandbox_timeout", { id: "sbx_1", timeout: 60 }],
       ["delete_sandbox", { id: "sbx_1" }],
     ] as const) {
       const result = await executeTool(name, input, { ...space.ctx, apiKey: undefined });

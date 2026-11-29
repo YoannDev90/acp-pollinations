@@ -103,16 +103,61 @@ export async function deleteSandbox(id: string, options: HostingOptions): Promis
   await hostingRequest(`/alpha/e2b/v2/sandboxes/${encodeURIComponent(id)}`, { method: "DELETE" }, options);
 }
 
-async function hostingRequest(
+/** Reads the raw log stream of one sandbox. */
+export async function getSandboxLogs(id: string, options: HostingOptions): Promise<string> {
+  return hostingText(
+    `/alpha/e2b/sandboxes/${encodeURIComponent(id)}/logs`,
+    { method: "GET", headers: { Accept: "text/plain" } },
+    options,
+  );
+}
+
+/** Reads the E2B metrics payload for one sandbox. */
+export async function getSandboxMetrics(id: string, options: HostingOptions): Promise<string> {
+  return hostingText(
+    `/alpha/e2b/sandboxes/${encodeURIComponent(id)}/metrics`,
+    { method: "GET" },
+    options,
+  );
+}
+
+/** Pauses one sandbox, stopping its compute until it is resumed. */
+export async function pauseSandbox(id: string, options: HostingOptions): Promise<void> {
+  await hostingText(
+    `/alpha/e2b/sandboxes/${encodeURIComponent(id)}/pause`,
+    { method: "POST" },
+    options,
+  );
+}
+
+/** Extends one sandbox lease to `timeout` seconds from now. */
+export async function setSandboxTimeout(
+  id: string,
+  timeout: number,
+  options: HostingOptions,
+): Promise<void> {
+  await hostingText(
+    `/alpha/e2b/sandboxes/${encodeURIComponent(id)}/timeout`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ timeout }),
+    },
+    options,
+  );
+}
+
+type HostingResponse = { response: Response; text: string };
+
+async function hostingFetch(
   path: string,
   init: RequestInit,
   options: HostingOptions,
-): Promise<unknown> {
+): Promise<HostingResponse> {
   await options.pace?.(options.signal);
   const fetchImpl = options.fetchImpl ?? fetch;
-  let response: Response;
   try {
-    response = await fetchImpl(`${stripTrailingSlashes(options.baseUrl)}${path}`, {
+    const response = await fetchImpl(`${stripTrailingSlashes(options.baseUrl)}${path}`, {
       ...init,
       headers: {
         Authorization: `Bearer ${options.apiKey}`,
@@ -121,10 +166,18 @@ async function hostingRequest(
       },
       signal: options.signal ?? AbortSignal.timeout(30_000),
     });
+    return { response, text: await response.text() };
   } catch (error) {
     throw new HostingError(`Could not reach the Pollinations hosting API: ${(error as Error).message}`);
   }
-  const text = await response.text();
+}
+
+async function hostingRequest(
+  path: string,
+  init: RequestInit,
+  options: HostingOptions,
+): Promise<unknown> {
+  const { response, text } = await hostingFetch(path, init, options);
   let payload: unknown;
   try {
     payload = JSON.parse(text);
@@ -142,6 +195,30 @@ async function hostingRequest(
     );
   }
   return payload;
+}
+
+async function hostingText(
+  path: string,
+  init: RequestInit,
+  options: HostingOptions,
+): Promise<string> {
+  const { response, text } = await hostingFetch(path, init, options);
+  if (!response.ok) {
+    throw new HostingError(
+      hostingFailure(response.status, parseObject(text)),
+      response.status,
+      text,
+    );
+  }
+  return text;
+}
+
+function parseObject(text: string): Record<string, unknown> | null {
+  try {
+    return objectOf(JSON.parse(text));
+  } catch {
+    return null;
+  }
 }
 
 function hostingFailure(status: number, payload: Record<string, unknown> | null): string {

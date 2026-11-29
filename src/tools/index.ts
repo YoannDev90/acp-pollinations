@@ -35,6 +35,10 @@ import {
   deploySiteTool,
   listSandboxesTool,
   listSitesTool,
+  pauseSandboxTool,
+  sandboxLogsTool,
+  sandboxMetricsTool,
+  setSandboxTimeoutTool,
 } from "./hosting.js";
 import {
   editImageTool,
@@ -43,6 +47,7 @@ import {
   generateAudioTool,
   generateImageTool,
   generateVideoTool,
+  listMediaModelsTool,
   transcribeAudioTool,
   uploadMediaTool,
 } from "./generation.js";
@@ -71,6 +76,7 @@ export type ToolName =
   | "bash"
   | "generate_image"
   | "edit_image"
+  | "list_media_models"
   | "generate_video"
   | "generate_audio"
   | "generate_3d"
@@ -82,6 +88,10 @@ export type ToolName =
   | "delete_site"
   | "create_sandbox"
   | "list_sandboxes"
+  | "sandbox_logs"
+  | "sandbox_metrics"
+  | "pause_sandbox"
+  | "set_sandbox_timeout"
   | "delete_sandbox";
 
 /** A place in a file the client can open, to follow what the agent did. */
@@ -480,6 +490,27 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       },
     },
   },
+  list_media_models: {
+    kind: "read",
+    mutating: false,
+    title: (input) => `List ${argText(input.category, "media")} models`,
+    function: {
+      name: "list_media_models",
+      description:
+        "List the models available for one media family, with publisher, health, request count, and paid status. Read-only and free.",
+      parameters: {
+        type: "object",
+        properties: {
+          category: {
+            type: "string",
+            enum: ["image", "video", "audio", "3d", "embedding"],
+            description: "Media family to list",
+          },
+        },
+        required: ["category"],
+      },
+    },
+  },
   generate_video: {
     kind: "other",
     mutating: true,
@@ -616,6 +647,69 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       name: "list_sandboxes",
       description: "List the E2B sandboxes leased by this account.",
       parameters: { type: "object", properties: {} },
+    },
+  },
+  sandbox_logs: {
+    kind: "read",
+    mutating: false,
+    title: (input) => `Logs for sandbox ${argText(input.id, "<id>")}`,
+    function: {
+      name: "sandbox_logs",
+      description:
+        "Read the raw log stream of one E2B sandbox. The key needs account:machines; long logs are truncated.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string", description: "Sandbox id" } },
+        required: ["id"],
+      },
+    },
+  },
+  sandbox_metrics: {
+    kind: "read",
+    mutating: false,
+    title: (input) => `Metrics for sandbox ${argText(input.id, "<id>")}`,
+    function: {
+      name: "sandbox_metrics",
+      description:
+        "Read CPU, memory, and disk metrics for one E2B sandbox. The key needs account:machines.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string", description: "Sandbox id" } },
+        required: ["id"],
+      },
+    },
+  },
+  pause_sandbox: {
+    kind: "other",
+    mutating: true,
+    title: (input) => `Pause sandbox ${argText(input.id, "<id>")}`,
+    function: {
+      name: "pause_sandbox",
+      description:
+        "Pause one E2B sandbox to stop its compute. It stays paused until the account resumes it; deletion still needs delete_sandbox.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string", description: "Sandbox id" } },
+        required: ["id"],
+      },
+    },
+  },
+  set_sandbox_timeout: {
+    kind: "other",
+    mutating: true,
+    title: (input) => `Set timeout for sandbox ${argText(input.id, "<id>")}`,
+    function: {
+      name: "set_sandbox_timeout",
+      description:
+        "Extend or shorten one E2B sandbox lease. `timeout` is a positive integer number of seconds.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "Sandbox id" },
+          timeout: { type: "integer", minimum: 1, description: "Seconds from now" },
+        },
+        required: ["id", "timeout"],
+      },
     },
   },
   delete_sandbox: {
@@ -785,6 +879,8 @@ export async function executeTool(
         return await generateImageTool(input, ctx);
       case "edit_image":
         return await editImageTool(input, ctx);
+      case "list_media_models":
+        return await listMediaModelsTool(input, ctx);
       case "generate_video":
         return await generateVideoTool(input, ctx);
       case "generate_audio":
@@ -807,6 +903,14 @@ export async function executeTool(
         return await createSandboxTool(input, ctx);
       case "list_sandboxes":
         return await listSandboxesTool(input, ctx);
+      case "sandbox_logs":
+        return await sandboxLogsTool(input, ctx);
+      case "sandbox_metrics":
+        return await sandboxMetricsTool(input, ctx);
+      case "pause_sandbox":
+        return await pauseSandboxTool(input, ctx);
+      case "set_sandbox_timeout":
+        return await setSandboxTimeoutTool(input, ctx);
       case "delete_sandbox":
         return await deleteSandboxTool(input, ctx);
       default:
