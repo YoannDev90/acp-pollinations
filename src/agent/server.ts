@@ -43,7 +43,12 @@ import {
   supportsPromptCaching,
 } from "../models.js";
 import type { CatalogModel } from "../models.js";
-import { fetchAccountReport, formatAccountReport } from "../account.js";
+import {
+  fetchAccountReport,
+  fetchConnections,
+  formatAccountReport,
+  formatConnections,
+} from "../account.js";
 import { createSessionStore } from "../sessions/index.js";
 import type { PersistedSession } from "../sessions/index.js";
 import {
@@ -80,6 +85,8 @@ import type {
   ToolName,
 } from "../tools/index.js";
 import { connectMcpServers, mergeMcpBindings } from "../mcp/index.js";
+import type { McpServerConfig } from "../mcp/index.js";
+import { resolveMcpPresets } from "../mcp/presets.js";
 
 /** ACP machine name for the agent, stable across releases: clients key on it. */
 export const AGENT_NAME = "pollinations";
@@ -421,6 +428,15 @@ export function createPollinationsAgent(
    * replaying the user's prompt, echoing the answer, persisting — is shared
    * instead of being copied into every branch.
    */
+  const mcpPresetServers = async (): Promise<McpServerConfig[]> => {
+    if (!config.mcpPresets?.length) return [];
+    return resolveMcpPresets(config.mcpPresets, {
+      baseUrl: config.baseUrl,
+      apiKey: config.apiKey,
+      fetchImpl: options.fetchImpl,
+    });
+  };
+
   const SLASH_COMMANDS: Record<string, SlashCommand> = {
     help: {
       description: "Show available commands",
@@ -584,6 +600,22 @@ export function createPollinationsAgent(
           fetchImpl: options.fetchImpl,
         });
         return formatAccountReport(report);
+      },
+    },
+    connections: {
+      description: "Show connected apps and searchable toolkits",
+      takesArg: true,
+      run: async ({ arg }) => {
+        if (!config.apiKey) {
+          return "No Pollinations API key is loaded. Log in first, then run `/connections` again.";
+        }
+        const report = await fetchConnections({
+          baseUrl: config.baseUrl,
+          apiKey: config.apiKey,
+          fetchImpl: options.fetchImpl,
+          search: arg,
+        });
+        return formatConnections(report);
       },
     },
     tools: {
@@ -874,9 +906,10 @@ export function createPollinationsAgent(
     });
     sessions.set(sessionId, session);
 
-    // Settings-file servers first: a client that names the same server gets
-    // the last word, which is what makes an override possible at all.
+    // Presets first, then settings-file servers, then the client: the last
+    // entry wins a name collision, which is what makes an override possible.
     const configuredServers = [
+      ...(await mcpPresetServers()),
       ...(defaults.mcpServers ?? []),
       ...ctx.params.mcpServers,
     ];
@@ -1010,7 +1043,10 @@ export function createPollinationsAgent(
         `restoredMessages=${session.history.length} model=${session.model}\n`,
     );
 
-    const connections = await connectMcpServers(ctx.params.mcpServers);
+    const connections = await connectMcpServers([
+      ...(await mcpPresetServers()),
+      ...ctx.params.mcpServers,
+    ]);
     session.mcpConnections = connections;
     const merged = mergeMcpBindings(connections);
     session.mcpTools = merged.bindings;
@@ -1118,7 +1154,10 @@ export function createPollinationsAgent(
       });
     }, 50);
 
-    const connections = await connectMcpServers(ctx.params.mcpServers ?? []);
+    const connections = await connectMcpServers([
+      ...(await mcpPresetServers()),
+      ...(ctx.params.mcpServers ?? []),
+    ]);
     session.mcpConnections = connections;
     const merged = mergeMcpBindings(connections);
     session.mcpTools = merged.bindings;

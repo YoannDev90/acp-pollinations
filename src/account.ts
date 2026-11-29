@@ -267,3 +267,122 @@ function arrayOf(value: unknown): unknown[] | null {
 function money(amount: number, digits = 2): string {
   return `$${amount.toFixed(digits)}`;
 }
+
+/** One Composio account already connected to the Pollinations account. */
+export type ConnectedApp = {
+  id: string;
+  toolkit: string;
+  status: string;
+  name?: string;
+  alias?: string;
+};
+
+/** One connectable toolkit advertised by Composio. */
+export type Toolkit = {
+  slug: string;
+  name: string;
+  description: string;
+};
+
+/** Everything `/connections` could read, with failures kept as text. */
+export type ConnectionsReport = {
+  connected: ConnectedApp[];
+  toolkits: Toolkit[];
+  errors: string[];
+};
+
+export type ConnectionsOptions = AccountReportOptions & {
+  /** Optional catalogue search. */
+  search?: string;
+};
+
+/** Reads connected apps and the searchable toolkit catalogue. */
+export async function fetchConnections(
+  options: ConnectionsOptions,
+): Promise<ConnectionsReport> {
+  const baseUrl = stripTrailingSlashes(options.baseUrl);
+  const query = options.search?.trim()
+    ? `?search=${encodeURIComponent(options.search.trim())}`
+    : "";
+  const connectedResponse = await accountRequest(`${baseUrl}/account/integrations`, options);
+  const toolkitResponse = await accountRequest(
+    `${baseUrl}/account/integrations/toolkits${query}`,
+    options,
+  );
+  const errors: string[] = [];
+  const connected = parseConnected(connectedResponse.payload);
+  const toolkits = parseToolkits(toolkitResponse.payload);
+  if (!connectedResponse.ok) errors.push(describeIntegrationError(connectedResponse));
+  if (!toolkitResponse.ok) errors.push(describeIntegrationError(toolkitResponse));
+  return { connected, toolkits, errors };
+}
+
+/** Renders the report as the text `/connections` returns. */
+export function formatConnections(report: ConnectionsReport): string {
+  const lines: string[] = [];
+  if (report.connected.length > 0) {
+    lines.push(`Connected apps (${report.connected.length}):`);
+    for (const app of report.connected) {
+      const label = app.name ?? app.alias ?? app.toolkit;
+      lines.push(`- ${app.toolkit}: ${label} (${app.status})`);
+    }
+  } else {
+    lines.push("No accounts are connected yet.");
+  }
+
+  if (report.toolkits.length > 0) {
+    lines.push(`Connectable toolkits (${report.toolkits.length}):`);
+    for (const toolkit of report.toolkits) {
+      lines.push(`- ${toolkit.slug}: ${toolkit.name}${toolkit.description ? ` — ${toolkit.description}` : ""}`);
+    }
+  }
+  for (const error of report.errors) lines.push(`Note: ${error}`);
+  return lines.join("\n");
+}
+
+function parseConnected(payload: Record<string, unknown> | null): ConnectedApp[] {
+  const data = payload?.data;
+  if (!Array.isArray(data)) return [];
+  const apps: ConnectedApp[] = [];
+  for (const entry of data) {
+    const item = objectOf(entry);
+    const id = textOf(item?.id);
+    const toolkit = textOf(item?.toolkit);
+    if (!id || !toolkit) continue;
+    apps.push({
+      id,
+      toolkit,
+      status: textOf(item?.status) ?? "unknown",
+      ...(textOf(item?.name) ? { name: textOf(item?.name) as string } : {}),
+      ...(textOf(item?.alias) ? { alias: textOf(item?.alias) as string } : {}),
+    });
+  }
+  return apps;
+}
+
+function parseToolkits(payload: Record<string, unknown> | null): Toolkit[] {
+  const data = payload?.data;
+  if (!Array.isArray(data)) return [];
+  const toolkits: Toolkit[] = [];
+  for (const entry of data) {
+    const item = objectOf(entry);
+    const slug = textOf(item?.slug);
+    const name = textOf(item?.name);
+    if (!slug || !name) continue;
+    toolkits.push({ slug, name, description: textOf(item?.description) ?? "" });
+  }
+  return toolkits;
+}
+
+function describeIntegrationError(response: AccountResponse): string {
+  if (response.status === 401) {
+    return "The Pollinations key is invalid or expired. Run the login again.";
+  }
+  if (response.status === 403) {
+    return "The key cannot read connected apps. Re-run the Pollinations login and approve the integrations scope.";
+  }
+  if (response.status === 0) {
+    return "Could not reach the Pollinations integrations API.";
+  }
+  return `Pollinations integrations API failed (${response.status}).`;
+}

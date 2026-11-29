@@ -424,12 +424,24 @@ describe("describeSettings", () => {
     const byLabel = (label: string): string =>
       rows.find((row) => row.startsWith(label)) ?? "<missing>";
 
-    expect(rows).toHaveLength(16);
+    expect(rows).toHaveLength(17);
     expect(byLabel("model")).toBe(`model${" ".repeat(23)} from-file  [file]`);
     expect(byLabel("default_mode")).toContain("build  [default]");
     expect(byLabel("skill_roots")).toContain("auto  [default]");
     expect(byLabel("mcp_servers")).toContain("0 configured  [default]");
     expect(byLabel("media_base_url")).toContain(`${DEFAULT_MEDIA_BASE_URL}  [default]`);
+    expect(byLabel("mcp_presets")).toContain("none  [default]");
+  });
+
+  it("prints hosted MCP presets when configured", async () => {
+    const home = await homeWith({});
+    const rows = await describeSettings({
+      env: { POLLINATIONS_HOME: home, POLLINATIONS_MCP_PRESETS: "pollinations,composio" },
+      settingsFile: join(home, "config-acp"),
+    });
+    expect(rows.find((row) => row.startsWith("mcp_presets"))).toContain(
+      "pollinations, composio  [env: POLLINATIONS_MCP_PRESETS]",
+    );
   });
 
   it("labels a value the environment supplies", async () => {
@@ -542,6 +554,7 @@ describe("BYOP and resilience settings", () => {
         POLLINATIONS_APP_KEY: "pk_env",
         POLLINATIONS_AUTH_SCOPE: "profile usage models",
         POLLINATIONS_MEDIA_BASE_URL: "https://media.test/",
+        POLLINATIONS_MCP_PRESETS: "pollinations, composio,pollinations,,",
         POLLINATIONS_HOME: "/tmp/acp-home",
       },
       "sk",
@@ -553,6 +566,7 @@ describe("BYOP and resilience settings", () => {
     expect(config.appKey).toBe("pk_env");
     expect(config.authScope).toBe("profile usage models");
     expect(config.mediaBaseUrl).toBe("https://media.test");
+    expect(config.mcpPresets).toEqual(["pollinations", "composio"]);
     expect(config.credentialsFile).toBe("/tmp/acp-home/credentials.json");
   });
 
@@ -564,6 +578,7 @@ describe("BYOP and resilience settings", () => {
       app_key: "none",
       auth_scope: "profile",
       media_base_url: "https://media.file",
+      mcp_presets: "machines",
     });
 
     expect(config.modelFallbacks).toEqual(["a", "b"]);
@@ -572,6 +587,7 @@ describe("BYOP and resilience settings", () => {
     expect(config.appKey).toBeUndefined();
     expect(config.authScope).toBe("profile");
     expect(config.mediaBaseUrl).toBe("https://media.file");
+    expect(config.mcpPresets).toEqual(["machines"]);
   });
 
   it("falls back to auto for an unknown caching mode", () => {

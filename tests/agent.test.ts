@@ -2830,6 +2830,57 @@ describe("slash commands", () => {
     });
   });
 
+  it("reports connected apps through /connections", async () => {
+    const fetchImpl = (async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes("/account/integrations/toolkits")) {
+        return new Response(
+          JSON.stringify({ data: [{ slug: "gmail", name: "Gmail", description: "Mail" }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [{ id: "1", toolkit: "github", name: "Work", alias: null, status: "connected" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      await harness.prompt("/connections mail");
+      const text = agentText(harness.updates);
+      expect(text).toContain("Connected apps (1):");
+      expect(text).toContain("github: Work");
+      expect(text).toContain("gmail: Gmail");
+    }, { agent: { fetchImpl } });
+  });
+
+  it("explains /connections without a loaded key", async () => {
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      await harness.ctx.request("logout", {});
+      await harness.prompt("/connections");
+      expect(agentText(harness.updates)).toContain("No Pollinations API key is loaded");
+    });
+  });
+
+  it("opens a session with hosted MCP presets", async () => {
+    const fetchImpl = (async (input: string | URL) => {
+      if (String(input).endsWith("/mcp")) {
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    await withAgent([{ text: "unused" }], { mcpPresets: ["pollinations"] }, async ({ harness }) => {
+      await harness.prompt("/tools");
+      expect(agentText(harness.updates)).toContain("Built-in tools:");
+    }, { agent: { fetchImpl } });
+  });
+
   it("reports balance and usage through /usage", async () => {
     const fetchImpl = (async (input: string | URL) => {
       if (String(input).endsWith("/account/balance")) {

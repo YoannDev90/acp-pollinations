@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { fetchAccountReport, formatAccountReport } from "../src/account.js";
+import {
+  fetchAccountReport,
+  fetchConnections,
+  formatAccountReport,
+  formatConnections,
+} from "../src/account.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -244,5 +249,94 @@ describe("account report", () => {
     await fetchAccountReport({ ...options(fetchImpl), timeoutMs: 5 });
     const init = (fetchImpl as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls[0]?.[1];
     expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer sk_test");
+  });
+});
+
+describe("connections report", () => {
+  it("lists connected apps and a searched toolkit catalogue", async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (input: string | URL) => {
+      const url = String(input);
+      seen.push(url);
+      if (url.endsWith("/account/integrations")) {
+        return jsonResponse({
+          data: [
+            { id: "1", toolkit: "gmail", name: "Work", alias: null, status: "connected" },
+            { id: "2", toolkit: "slack", name: null, alias: "team", status: "" },
+            { id: "3" },
+            "ignored",
+          ],
+        });
+      }
+      return jsonResponse({
+        data: [
+          { slug: "gmail", name: "Gmail", description: "Mail" },
+          { slug: "slack", name: "Slack", description: "" },
+          { slug: "broken" },
+        ],
+      });
+    }) as typeof fetch;
+
+    const report = await fetchConnections({ ...options(fetchImpl), search: " mail " });
+    expect(seen[1]).toBe("https://gen.test/account/integrations/toolkits?search=mail");
+    expect(report.connected).toEqual([
+      { id: "1", toolkit: "gmail", name: "Work", status: "connected" },
+      { id: "2", toolkit: "slack", alias: "team", status: "unknown" },
+    ]);
+    expect(report.toolkits).toEqual([
+      { slug: "gmail", name: "Gmail", description: "Mail" },
+      { slug: "slack", name: "Slack", description: "" },
+    ]);
+    expect(formatConnections(report)).toBe(
+      "Connected apps (2):\n" +
+        "- gmail: Work (connected)\n" +
+        "- slack: team (unknown)\n" +
+        "Connectable toolkits (2):\n" +
+        "- gmail: Gmail — Mail\n" +
+        "- slack: Slack",
+    );
+  });
+
+  it("falls back to the toolkit name and explains an empty account", async () => {
+    const fetchImpl = (async (input: string | URL) => {
+      if (String(input).endsWith("/account/integrations")) {
+        return jsonResponse({ data: [{ id: "1", toolkit: "gmail", status: "connected" }] });
+      }
+      return jsonResponse({ data: [] });
+    }) as typeof fetch;
+    const report = await fetchConnections(options(fetchImpl));
+    expect(formatConnections(report)).toContain("- gmail: gmail (connected)");
+
+    expect(formatConnections({ connected: [], toolkits: [], errors: [] })).toBe(
+      "No accounts are connected yet.",
+    );
+  });
+
+  it("keeps notes when the integration endpoints fail", async () => {
+    const cases = [401, 403, 0, 500];
+    for (const status of cases) {
+      const fetchImpl = (async () => {
+        if (status === 0) throw new Error("offline");
+        return jsonResponse({ error: { code: "NOPE" } }, status);
+      }) as typeof fetch;
+      const text = formatConnections(await fetchConnections(options(fetchImpl)));
+      expect(text).toContain("Note:");
+      expect(text).toContain(
+        status === 401
+          ? "invalid or expired"
+          : status === 403
+            ? "integrations scope"
+            : status === 0
+              ? "Could not reach"
+              : "failed (500)",
+      );
+    }
+  });
+
+  it("returns empty lists for malformed payloads", async () => {
+    const fetchImpl = (async () => jsonResponse(["not", "an", "object"])) as unknown as typeof fetch;
+    const report = await fetchConnections(options(fetchImpl));
+    expect(report.connected).toEqual([]);
+    expect(report.toolkits).toEqual([]);
   });
 });

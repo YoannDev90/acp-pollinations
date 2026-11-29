@@ -83,6 +83,8 @@ export type AgentConfig = {
   credentialsFile?: string;
   /** Upload host for generated and user media. */
   mediaBaseUrl?: string;
+  /** Hosted MCP preset ids, resolved against the public catalogue. */
+  mcpPresets?: string[];
   /** Maximum number of model requests within one prompt turn. */
   maxTurnRequests: number;
   /**
@@ -342,6 +344,27 @@ function modelListOption(
   return models;
 }
 
+/** Hosted MCP presets; an empty value disables them, absent keeps none. */
+function mcpPresetOption(
+  env: NodeJS.ProcessEnv,
+  configFile: Record<string, unknown>,
+): string[] | undefined {
+  const raw =
+    env.POLLINATIONS_MCP_PRESETS !== undefined
+      ? env.POLLINATIONS_MCP_PRESETS
+      : scalarOption(configFile.mcp_presets, configFile.mcpPresets);
+  if (raw === undefined) return undefined;
+  const seen = new Set<string>();
+  const presets: string[] = [];
+  for (const entry of raw.split(",")) {
+    const id = entry.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    presets.push(id);
+  }
+  return presets;
+}
+
 /** The publishable App Key, with an explicit `none` opt-out. */
 function appKeyOption(
   env: NodeJS.ProcessEnv,
@@ -454,6 +477,7 @@ export function resolveEnvConfig(
     ["auth_scope", "authScope"],
     DEFAULT_AUTH_SCOPE,
   );
+  const mcpPresets = mcpPresetOption(env, configFile);
   const mediaBaseUrl = authStringOption(
     env,
     configFile,
@@ -477,6 +501,7 @@ export function resolveEnvConfig(
     ...(appKey !== undefined ? { appKey } : {}),
     authScope,
     mediaBaseUrl: stripTrailingSlashes(mediaBaseUrl),
+    ...(mcpPresets !== undefined ? { mcpPresets } : {}),
     credentialsFile: join(home, "credentials.json"),
     maxTurnRequests:
       Number.isFinite(maxTurnRequests) && maxTurnRequests >= 0
@@ -702,6 +727,13 @@ export async function describeSettings(
             : config.skillRoots.join(delimiter),
       variable: "ACP_SKILL_ROOTS",
       keys: ["skill_roots", "skillRoots"],
+      emptyOverrides: true,
+    },
+    {
+      label: "mcp_presets",
+      value: config.mcpPresets?.length ? config.mcpPresets.join(", ") : "none",
+      variable: "POLLINATIONS_MCP_PRESETS",
+      keys: ["mcp_presets", "mcpPresets"],
       emptyOverrides: true,
     },
     {
