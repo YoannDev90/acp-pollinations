@@ -121,12 +121,13 @@ File and shell tools are confined to the session workspace root set (symlinks re
 | Session listing / deletion | ✅ | |
 | Context usage + cost reporting | ✅ | `usage_update` |
 | Account balance and usage | ✅ | `/usage` reads `/account/balance`, `/account/usage`, `/account/key/usage`, and `/account/usage/daily` |
+| Quests and rewards | ✅ | `/quests` reads `/account/quests` and `/account/quests/rewards` |
 | Request pacing | ✅ | `POLLINATIONS_REQUEST_INTERVAL_MS` spaces chat, media, hosting, and sandbox requests; `/limits` reports it |
 | Native BYOP device login | ✅ | `--login`; app-key attribution, atomic `0600` credentials |
 | Model fallback chains | ✅ | up to four compatible models per request |
 | Prompt caching | ✅ | `cache_control` on the stable system prefix when supported |
 | `402` budget errors | ✅ | Pollinations error code plus actionable guidance |
-| Slash commands | ✅ | `/help`, `/usage`, `/limits`, `/connections`, and the rest handled locally and advertised |
+| Slash commands | ✅ | `/help`, `/usage`, `/limits`, `/quests`, `/connections`, and the rest handled locally and advertised |
 | Elicitation | ✅ | `ask_user` tool; form and URL modes |
 | Authentication methods | ✅ | `pollinations-api-key`, plus terminal login on request; key stays local |
 | Additional workspace roots | ✅ | `sessionCapabilities.additionalDirectories` advertised |

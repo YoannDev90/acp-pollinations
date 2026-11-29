@@ -192,7 +192,9 @@ the session. The same endpoint is not used for model traffic.
 `/limits` shows the configured request interval, the free-tier pacing note, the
 balance, and today's spend. `POLLINATIONS_REQUEST_INTERVAL_MS=5000` spaces every
 chat, media, hosting, and sandbox request so a free key does not answer `429`.
-Retries still honour `Retry-After` when the server sends one.
+Retries still honour `Retry-After` when the server sends one. `/quests` lists
+available quests, their Pollen rewards, and any earned reward still unclaimed;
+claiming stays on the Pollinations dashboard.
 
 A `402` from the model API surfaces the Pollinations error code
 (`INSUFFICIENT_BALANCE`, `KEY_BUDGET_EXHAUSTED`, `QUEST_POLLEN_ONLY`) with a
@@ -251,7 +253,7 @@ Mutating tools raise `session/request_permission` in `ask` mode. Read-only tools
 run without prompting. Plan mode disables mutations entirely.
 
 Slash commands: `/help`, `/status`, `/model`, `/mode`, `/reasoning`, `/clear`,
-`/cost`, `/usage`, `/limits`, `/connections`, `/tools`, `/skills`, `/compact`,
+`/cost`, `/usage`, `/limits`, `/quests`, `/connections`, `/tools`, `/skills`, `/compact`,
 `/sessions`, `/delete`.
 
 ## Skills
