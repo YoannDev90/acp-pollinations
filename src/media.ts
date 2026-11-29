@@ -298,6 +298,50 @@ export async function transcribeAudio(
   return postForm(`${stripTrailingSlashes(options.baseUrl)}/v1/audio/transcriptions`, form, options);
 }
 
+/** One OpenAI-compatible image edit. */
+export type EditImageOptions = {
+  baseUrl: string;
+  apiKey: string;
+  prompt: string;
+  /** Public URL, data URI, or OpenAI `{ image_url }` entries. */
+  image: string | string[];
+  model?: string;
+  size?: string;
+  quality?: string;
+  outputFormat?: string;
+  seed?: number;
+  background?: string;
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+  pace?: RequestPacer;
+};
+
+/** Edits one or more source images and returns the stored result URL. */
+export async function editImage(options: EditImageOptions): Promise<string> {
+  const body: Record<string, unknown> = {
+    prompt: options.prompt,
+    image: Array.isArray(options.image)
+      ? options.image.map((image_url) => ({ image_url }))
+      : options.image,
+    response_format: "url",
+  };
+  if (options.model) body.model = options.model;
+  if (options.size) body.size = options.size;
+  if (options.quality) body.quality = options.quality;
+  if (options.outputFormat) body.output_format = options.outputFormat;
+  if (options.seed !== undefined) body.seed = options.seed;
+  if (options.background) body.background = options.background;
+
+  const payload = await postJson(
+    `${stripTrailingSlashes(options.baseUrl)}/v1/images/edits`,
+    body,
+    options,
+  );
+  const url = urlFromPayload(payload);
+  if (!url) throw new MediaError("The Pollinations image edit returned no stored-file URL.");
+  return url;
+}
+
 export type EmbeddingOptions = {
   baseUrl: string;
   apiKey: string;

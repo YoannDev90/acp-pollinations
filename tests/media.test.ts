@@ -4,6 +4,7 @@ import {
   DEFAULT_MEDIA_BASE_URL,
   MediaError,
   createEmbeddings,
+  editImage,
   enclosureUrl,
   generateMedia,
   transcribeAudio,
@@ -402,6 +403,74 @@ describe("enclosureUrl", () => {
     expect(
       enclosureUrl(new Response("", { headers: { Link: "<https://x>; rel=next" } })),
     ).toBeNull();
+  });
+});
+
+describe("editImage", () => {
+  it("posts one source image and returns the stored URL", async () => {
+    const server = await fakeServer(() => ({
+      json: { data: [{ url: "https://media.pollinations.ai/edited" }] },
+    }));
+    await expect(
+      editImage({
+        baseUrl: `${server.baseUrl}/`,
+        apiKey: "sk_test",
+        prompt: "add a hat",
+        image: "https://example.test/cat.png",
+        model: "openai/gpt-image-1-mini",
+        size: "1024x1024",
+        quality: "high",
+        outputFormat: "webp",
+        seed: 7,
+        background: "transparent",
+        pace: () => Promise.resolve(),
+      }),
+    ).resolves.toBe("https://media.pollinations.ai/edited");
+
+    expect(server.requests[0]!.method).toBe("POST");
+    expect(server.requests[0]!.url).toBe("/v1/images/edits");
+    expect(server.requests[0]!.headers.authorization).toBe("Bearer sk_test");
+    expect(JSON.parse(server.requests[0]!.body.toString())).toEqual({
+      prompt: "add a hat",
+      image: "https://example.test/cat.png",
+      response_format: "url",
+      model: "openai/gpt-image-1-mini",
+      size: "1024x1024",
+      quality: "high",
+      output_format: "webp",
+      seed: 7,
+      background: "transparent",
+    });
+  });
+
+  it("wraps several source images in the OpenAI shape", async () => {
+    const server = await fakeServer(() => ({
+      json: { url: "https://media.pollinations.ai/edited" },
+    }));
+    await editImage({
+      baseUrl: server.baseUrl,
+      apiKey: "sk_test",
+      prompt: "blend",
+      image: ["https://example.test/a.png", "data:image/png;base64,AA=="],
+      fetchImpl: fetch,
+    });
+    expect(JSON.parse(server.requests[0]!.body.toString()).image).toEqual([
+      { image_url: "https://example.test/a.png" },
+      { image_url: "data:image/png;base64,AA==" },
+    ]);
+  });
+
+  it("rejects a response without a URL", async () => {
+    const server = await fakeServer(() => ({ json: { data: [] } }));
+    await expect(
+      editImage({
+        baseUrl: server.baseUrl,
+        apiKey: "sk_test",
+        prompt: "edit",
+        image: "https://example.test/cat.png",
+        fetchImpl: fetch,
+      }),
+    ).rejects.toThrow("no stored-file URL");
   });
 });
 
