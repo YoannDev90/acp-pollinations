@@ -30,6 +30,14 @@ describe("account report", () => {
           accountBalance: { total: 4.5, paid: 3, quest: 1.5, tier: "flower" },
         });
       }
+      if (url.endsWith("/account/usage/daily?days=1")) {
+        return jsonResponse({
+          usage: [
+            { date: "2026-01-01", requests: 1, cost_usd: 0.1 },
+            { date: "2026-01-01", requests: 1, cost_usd: 0.2 },
+          ],
+        });
+      }
       return jsonResponse({
         data: [
           { cost: 0.1 },
@@ -46,15 +54,18 @@ describe("account report", () => {
     expect(report.usage).toEqual({ requests: 5, cost: 0.35 });
     expect(report.usageSource).toBe("account");
     expect(report.errors).toEqual([]);
+    expect(report.daily).toEqual({ date: "2026-01-01", requests: 2, cost: 0.3 });
     expect(seen).toEqual([
       "https://gen.test/account/balance",
       "https://gen.test/account/usage",
+      "https://gen.test/account/usage/daily?days=1",
     ]);
 
     expect(formatAccountReport(report)).toBe(
       "Balance: $1.25\n" +
         "Account: $4.50 · tier flower · paid $3.00 · quest $1.50\n" +
-        "Account usage: 5 requests · $0.3500",
+        "Account usage: 5 requests · $0.3500\n" +
+        "Today (2026-01-01): 2 requests · $0.3000",
     );
   });
 
@@ -89,7 +100,7 @@ describe("account report", () => {
     const report = await fetchAccountReport(options(fetchImpl));
     expect(report.usage).toEqual({ requests: 3, cost: 0.3 });
     expect(report.usageSource).toBe("key");
-    expect(calls).toBe(3);
+    expect(calls).toBe(4);
   });
 
   it("keeps balance when both usage endpoints fail", async () => {
@@ -152,6 +163,40 @@ describe("account report", () => {
     expect(formatAccountReport(report)).toContain("did not contain a numeric balance");
   });
 
+  it("tolerates malformed daily rows", async () => {
+    const fetchImpl = (async (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith("/account/balance")) {
+        return jsonResponse({ balance: 1, accountBalance: { total: 1 } });
+      }
+      if (url.includes("/account/usage/daily")) {
+        return jsonResponse({
+          usage: [
+            null,
+            { date: "2026-01-02", cost_usd: 0.2 },
+            { date: "2026-01-01", requests: 1, cost_usd: 0.1 },
+            { date: "", requests: 1 },
+          ],
+        });
+      }
+      return jsonResponse({ requests: 1, cost: 0.1 });
+    }) as typeof fetch;
+    const report = await fetchAccountReport(options(fetchImpl));
+    expect(report.daily).toEqual({ date: "2026-01-01", requests: 2, cost: 0.3 });
+
+    const noDate = (async (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith("/account/balance")) {
+        return jsonResponse({ balance: 1, accountBalance: { total: 1 } });
+      }
+      if (url.includes("/account/usage/daily")) {
+        return jsonResponse({ usage: [{ requests: 1 }] });
+      }
+      return jsonResponse({ requests: 1 });
+    }) as typeof fetch;
+    expect((await fetchAccountReport(options(noDate))).daily).toBeNull();
+  });
+
   it("recognises an aggregate usage object and empty histories", async () => {
     const aggregate = (async (input: string | URL) => {
       if (String(input).endsWith("/account/balance")) return jsonResponse({ balance: 1 });
@@ -167,7 +212,15 @@ describe("account report", () => {
   });
 
   it("formats an empty report and a singular request", async () => {
-    expect(formatAccountReport({ balance: null, usage: null, usageSource: null, errors: [] })).toBe(
+    expect(
+      formatAccountReport({
+        balance: null,
+        usage: null,
+        usageSource: null,
+        daily: null,
+        errors: [],
+      }),
+    ).toBe(
       "No balance or usage could be read.",
     );
     expect(
@@ -175,6 +228,7 @@ describe("account report", () => {
         balance: null,
         usage: { requests: 1, cost: null },
         usageSource: null,
+        daily: null,
         errors: [],
       }),
     ).toBe("Key usage: 1 request");

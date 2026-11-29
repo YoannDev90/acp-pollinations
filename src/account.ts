@@ -32,12 +32,21 @@ export type UsageSummary = {
   cost: number | null;
 };
 
+/** Today's spend, when the key can read the daily aggregate. */
+export type DailyUsage = {
+  date: string;
+  requests: number;
+  cost: number;
+};
+
 /** Everything `/usage` could read, with failures kept as text. */
 export type AccountReport = {
   balance: AccountBalance | null;
   usage: UsageSummary | null;
   /** Which usage endpoint answered, for the label shown to the user. */
   usageSource: "account" | "key" | null;
+  /** Today's aggregate, when `/account/usage/daily` answered. */
+  daily: DailyUsage | null;
   errors: string[];
 };
 
@@ -83,7 +92,16 @@ export async function fetchAccountReport(
     }
   }
 
-  return { balance, usage, usageSource, errors };
+  let daily: DailyUsage | null = null;
+  if (accountWide) {
+    const dailyResponse = await request("/account/usage/daily?days=1");
+    daily = dailyResponse.payload ? parseDaily(dailyResponse.payload) : null;
+    if (!dailyResponse.ok && dailyResponse.status !== 403) {
+      errors.push(describeAccountError(dailyResponse));
+    }
+  }
+
+  return { balance, usage, usageSource, daily, errors };
 }
 
 /** Renders the report as the compact text `/usage` returns. */
@@ -105,6 +123,12 @@ export function formatAccountReport(report: AccountReport): string {
     const label = report.usageSource === "account" ? "Account usage" : "Key usage";
     const cost = report.usage.cost === null ? "" : ` · ${money(report.usage.cost, 4)}`;
     lines.push(`${label}: ${report.usage.requests} request${report.usage.requests === 1 ? "" : "s"}${cost}`);
+  }
+
+  if (report.daily) {
+    lines.push(
+      `Today (${report.daily.date}): ${report.daily.requests} request${report.daily.requests === 1 ? "" : "s"} · ${money(report.daily.cost, 4)}`,
+    );
   }
 
   for (const error of report.errors) lines.push(`Note: ${error}`);
@@ -201,6 +225,22 @@ function parseUsage(payload: Record<string, unknown>): UsageSummary | null {
   if (requests === null) return null;
   const cost = firstNumber(payload, ["cost", "amount", "totalCost", "total_cost"]);
   return { requests, cost };
+}
+
+function parseDaily(payload: Record<string, unknown>): DailyUsage | null {
+  const usage = arrayOf(payload.usage);
+  if (!usage || usage.length === 0) return null;
+  let requests = 0;
+  let cost = 0;
+  let date = "";
+  for (const entry of usage) {
+    const item = objectOf(entry);
+    if (!item) continue;
+    requests += numberOf(item.requests) ?? 0;
+    cost += numberOf(item.cost_usd) ?? 0;
+    date = textOf(item.date) ?? date;
+  }
+  return date ? { date, requests, cost: Number(cost.toFixed(12)) } : null;
 }
 
 function describeAccountError(response: AccountResponse): string {
