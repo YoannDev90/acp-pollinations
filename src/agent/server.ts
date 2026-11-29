@@ -46,7 +46,9 @@ import type { CatalogModel } from "../models.js";
 import {
   fetchAccountReport,
   fetchConnections,
+  fetchQuestReport,
   formatAccountReport,
+  formatQuestReport,
   formatConnections,
 } from "../account.js";
 import { createSessionStore } from "../sessions/index.js";
@@ -625,6 +627,21 @@ export function createPollinationsAgent(
         });
         lines.push(formatAccountReport(report));
         return lines.join("\n");
+      },
+    },
+    quests: {
+      description: "Show Pollinations quests and earned rewards",
+      takesArg: false,
+      run: async () => {
+        if (!config.apiKey) {
+          return "No Pollinations API key is loaded. Log in first, then run `/quests` again.";
+        }
+        const report = await fetchQuestReport({
+          baseUrl: config.baseUrl,
+          apiKey: config.apiKey,
+          fetchImpl: options.fetchImpl,
+        });
+        return formatQuestReport(report);
       },
     },
     connections: {

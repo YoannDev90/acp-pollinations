@@ -2878,6 +2878,50 @@ describe("slash commands", () => {
     });
   });
 
+  it("reports quests and unclaimed rewards through /quests", async () => {
+    const fetchImpl = (async (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith("/account/quests")) {
+        return new Response(
+          JSON.stringify({
+            quests: [
+              {
+                id: "profile",
+                title: "Set up profile",
+                state: "available",
+                rewardAmount: 100,
+                url: "https://pollinations.ai/quests/profile",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          rewards: [{ title: "Welcome", pollenAmount: 10, claimedAt: null }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      await harness.prompt("/quests");
+      const text = agentText(harness.updates);
+      expect(text).toContain("Quests: 1 available · 0 completed");
+      expect(text).toContain("- Set up profile: 100 pollen");
+      expect(text).toContain("Unclaimed rewards: 1 · 10 pollen");
+    }, { agent: { fetchImpl } });
+  });
+
+  it("explains /quests without a loaded key", async () => {
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      await harness.ctx.request("logout", {});
+      await harness.prompt("/quests");
+      expect(agentText(harness.updates)).toContain("No Pollinations API key is loaded");
+    });
+  });
+
   it("reports connected apps through /connections", async () => {
     const fetchImpl = (async (input: string | URL) => {
       const url = String(input);
