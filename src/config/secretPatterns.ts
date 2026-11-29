@@ -13,7 +13,7 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = [
   {
     // key/token/auth fields: token=abc..., "api_key": "abc...", POLLINATIONS_API_KEY=...
     pattern: /\b([A-Za-z0-9_]*(?:_authToken|auth(?:entication)?|api[_-]?key|token|secret|password|passwd|pwd))\b\s*[:=]\s*(["']?)([^\s"',;}{\]]+)/gi,
-    mask: ([, key, quote], replacement) => `${key}=${quote ?? ""}${replacement}`,
+    mask: ([, key, quote], replacement) => `${key}=${quote}${replacement}`,
   },
   {
     // OTP codes: OTP: 123456 / otp=123456
