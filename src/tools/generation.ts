@@ -4,6 +4,7 @@ import { basename, extname } from "node:path";
 import {
   DEFAULT_MEDIA_BASE_URL,
   createEmbeddings,
+  editImage,
   generateMedia,
   transcribeAudio,
   uploadMedia,
@@ -91,6 +92,42 @@ export function generateImageTool(
   ctx: ToolContext,
 ): Promise<ToolExecutionResult> {
   return runMediaTool("generate_image", "image", "prompt", input, ctx);
+}
+
+export async function editImageTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const resolved = generationContext("edit_image", ctx);
+  if ("output" in resolved) return resolved;
+  const prompt = promptOf(input, "prompt");
+  if (!prompt) return { output: "edit_image requires a non-empty `prompt`.", isError: true };
+  const image = editImageInput(input.image);
+  if (!image) {
+    return {
+      output: "edit_image requires `image` as a URL, a data URI, or an array of them.",
+      isError: true,
+    };
+  }
+
+  const url = await editImage({
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    prompt,
+    image,
+    ...(stringOf(input.model) ? { model: stringOf(input.model) as string } : {}),
+    ...(stringOf(input.size) ? { size: stringOf(input.size) as string } : {}),
+    ...(stringOf(input.quality) ? { quality: stringOf(input.quality) as string } : {}),
+    ...(stringOf(input.output_format)
+      ? { outputFormat: stringOf(input.output_format) as string }
+      : {}),
+    ...(typeof input.seed === "number" ? { seed: input.seed } : {}),
+    ...(stringOf(input.background) ? { background: stringOf(input.background) as string } : {}),
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+    pace: ctx.pace,
+  });
+  return { output: `Edited image: ${url}` };
 }
 
 export function generateVideoTool(
@@ -215,6 +252,14 @@ function transcriptText(payload: Record<string, unknown>): string {
 
 function clipText(value: string, max = 20_000): string {
   return value.length <= max ? value : `${value.slice(0, max)}\n… output truncated`;
+}
+
+function editImageInput(value: unknown): string | string[] | null {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === "string")) {
+    return value;
+  }
+  return null;
 }
 
 function stringOf(value: unknown): string | null {

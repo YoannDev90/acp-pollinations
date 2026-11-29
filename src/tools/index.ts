@@ -28,6 +28,7 @@ import {
   listSitesTool,
 } from "./hosting.js";
 import {
+  editImageTool,
   embeddingsTool,
   generate3dTool,
   generateAudioTool,
@@ -60,6 +61,7 @@ export type ToolName =
   | "ask_user"
   | "bash"
   | "generate_image"
+  | "edit_image"
   | "generate_video"
   | "generate_audio"
   | "generate_3d"
@@ -383,6 +385,52 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       },
     },
   },
+  edit_image: {
+    kind: "other",
+    mutating: true,
+    title: (input) => `Edit image ${truncate(argText(input.prompt, ""), 60)}`,
+    function: {
+      name: "edit_image",
+      description:
+        "Edit one or more source images with Pollinations and return the stored result URL. Pass public URLs or data URIs; upload local files with upload_media first. Editing spends Pollen.",
+      parameters: {
+        type: "object",
+        properties: {
+          prompt: { type: "string", description: "Desired edit" },
+          image: {
+            anyOf: [
+              { type: "string", description: "Source image URL or data URI" },
+              {
+                type: "array",
+                items: { type: "string" },
+                description: "Source image URLs or data URIs",
+              },
+            ],
+            description: "Source image(s)",
+          },
+          model: { type: "string", description: "Image editing model id from the catalogue" },
+          size: { type: "string", description: "Output size as WIDTHxHEIGHT or auto" },
+          quality: {
+            type: "string",
+            enum: ["standard", "hd", "low", "medium", "high", "auto"],
+            description: "Output quality",
+          },
+          output_format: {
+            type: "string",
+            enum: ["png", "webp", "gif"],
+            description: "Stored image format",
+          },
+          seed: { type: "integer", description: "Seed for a repeatable composition" },
+          background: {
+            type: "string",
+            enum: ["auto", "opaque", "transparent"],
+            description: "Background handling",
+          },
+        },
+        required: ["prompt", "image"],
+      },
+    },
+  },
   generate_video: {
     kind: "other",
     mutating: true,
@@ -678,6 +726,8 @@ export async function executeTool(
         return await bashTool(input, ctx);
       case "generate_image":
         return await generateImageTool(input, ctx);
+      case "edit_image":
+        return await editImageTool(input, ctx);
       case "generate_video":
         return await generateVideoTool(input, ctx);
       case "generate_audio":

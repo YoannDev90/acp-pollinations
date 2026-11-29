@@ -127,6 +127,99 @@ describe("generate_image", () => {
   });
 });
 
+describe("edit_image", () => {
+  it("advertises a permission-gated tool", () => {
+    const definition = TOOL_DEFINITIONS.edit_image;
+    expect(definition.mutating).toBe(true);
+    expect(definition.title({ prompt: "add a hat" })).toBe("Edit image add a hat");
+  });
+
+  it("requires a key", async () => {
+    const result = await executeTool(
+      "edit_image",
+      { prompt: "edit", image: "https://x.test/a.png" },
+      await context({ apiKey: undefined }),
+    );
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("No Pollinations API key");
+  });
+
+  it("requires a prompt and a source image", async () => {
+    const noPrompt = await executeTool("edit_image", { image: "https://x.test/a.png" }, await context());
+    expect(noPrompt.isError).toBe(true);
+    expect(noPrompt.output).toContain("non-empty `prompt`");
+
+    const noImage = await executeTool("edit_image", { prompt: "edit" }, await context());
+    expect(noImage.isError).toBe(true);
+    expect(noImage.output).toContain("requires `image`");
+  });
+
+  it("edits one image with the endpoint defaults", async () => {
+    const server = await startFakeApiServer(() => ({
+      json: { url: "https://media.pollinations.ai/edited" },
+    }));
+    servers.push(server);
+    const result = await executeTool(
+      "edit_image",
+      { prompt: "add a hat", image: " https://example.test/cat.png " },
+      await context({ apiBaseUrl: server.baseUrl, fetchImpl: fetch }),
+    );
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse(server.requests[0]!.body.toString())).toEqual({
+      prompt: "add a hat",
+      image: "https://example.test/cat.png",
+      response_format: "url",
+    });
+  });
+
+  it("edits several images and returns the stored URL", async () => {
+    const server = await startFakeApiServer(() => ({
+      json: { data: [{ url: "https://media.pollinations.ai/edited" }] },
+    }));
+    servers.push(server);
+    let paced = 0;
+    const result = await executeTool(
+      "edit_image",
+      {
+        prompt: "blend them",
+        image: ["https://example.test/a.png", "https://example.test/b.png"],
+        model: "openai/gpt-image-1-mini",
+        size: "1024x1024",
+        quality: "high",
+        output_format: "png",
+        seed: 9,
+        background: "opaque",
+      },
+      await context({
+        apiBaseUrl: server.baseUrl,
+        fetchImpl: fetch,
+        pace: () => {
+          paced += 1;
+          return Promise.resolve();
+        },
+      }),
+    );
+
+    expect(paced).toBe(1);
+    expect(result.isError).toBeFalsy();
+    expect(result.output).toContain("https://media.pollinations.ai/edited");
+    expect(server.requests[0]!.url).toBe("/v1/images/edits");
+    expect(JSON.parse(server.requests[0]!.body.toString())).toMatchObject({
+      prompt: "blend them",
+      image: [
+        { image_url: "https://example.test/a.png" },
+        { image_url: "https://example.test/b.png" },
+      ],
+      model: "openai/gpt-image-1-mini",
+      size: "1024x1024",
+      quality: "high",
+      output_format: "png",
+      seed: 9,
+      background: "opaque",
+    });
+  });
+});
+
 describe("media generation tools", () => {
   const cases: Array<{
     name: "generate_video" | "generate_audio" | "generate_3d";
