@@ -19,10 +19,13 @@ import { resolveInRoots } from "../paths.js";
 import { findSkill, readSkillBody } from "../skills.js";
 import type { Skill } from "../skills.js";
 import {
+  embeddingsTool,
   generate3dTool,
   generateAudioTool,
   generateImageTool,
   generateVideoTool,
+  transcribeAudioTool,
+  uploadMediaTool,
 } from "./generation.js";
 
 export { ToolError } from "../errors.js";
@@ -50,7 +53,10 @@ export type ToolName =
   | "generate_image"
   | "generate_video"
   | "generate_audio"
-  | "generate_3d";
+  | "generate_3d"
+  | "transcribe_audio"
+  | "create_embeddings"
+  | "upload_media";
 
 /** A place in a file the client can open, to follow what the agent did. */
 export type ToolLocation = { path: string; line?: number };
@@ -94,6 +100,8 @@ export type ToolContext = {
   apiKey?: string;
   /** Pollinations API host used by native API tools. */
   apiBaseUrl?: string;
+  /** Pollinations media upload host. */
+  mediaBaseUrl?: string;
   /** Injected HTTP client, so tests never reach the network. */
   fetchImpl?: typeof fetch;
   client: AgentContext;
@@ -402,6 +410,73 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       },
     },
   },
+  transcribe_audio: {
+    kind: "other",
+    mutating: true,
+    title: (input) => `Transcribe ${shortPath(input.path)}`,
+    function: {
+      name: "transcribe_audio",
+      description:
+        "Transcribe an audio file from the workspace with Pollinations. Pass a workspace path and optionally a language hint. Returns plain text when the provider does.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Audio file inside the workspace" },
+          model: { type: "string", description: "Transcription model id" },
+          language: { type: "string", description: "ISO-639-1 language hint, such as fr" },
+          prompt: { type: "string", description: "Optional style or vocabulary hint" },
+          format: { type: "string", description: "json, text, srt, vtt, or verbose_json" },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  create_embeddings: {
+    kind: "other",
+    mutating: true,
+    title: () => "Create embeddings",
+    function: {
+      name: "create_embeddings",
+      description:
+        "Create embeddings for one string or an array of strings. Without `path`, returns the JSON response; with `path`, writes it inside the workspace.",
+      parameters: {
+        type: "object",
+        properties: {
+          input: {
+            anyOf: [
+              { type: "string" },
+              { type: "array", items: { type: "string" } },
+            ],
+            description: "Text or list of texts to embed",
+          },
+          model: { type: "string", description: "Embedding model id" },
+          dimensions: { type: "integer", description: "Requested vector dimensions" },
+          path: { type: "string", description: "Optional workspace file for the JSON response" },
+        },
+        required: ["input"],
+      },
+    },
+  },
+  upload_media: {
+    kind: "other",
+    mutating: true,
+    title: (input) => `Upload ${shortPath(input.path)}`,
+    function: {
+      name: "upload_media",
+      description:
+        "Upload a workspace file to media.pollinations.ai and return a public URL. `privacy` strips image metadata. The upload is public to anyone with the link and expires after 30 days.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "File inside the workspace" },
+          id: { type: "string", description: "Optional account-scoped media id" },
+          tags: { type: "string", description: "Comma-separated gallery tags; publishing is public" },
+          privacy: { type: "boolean", description: "Strip image metadata before storage" },
+        },
+        required: ["path"],
+      },
+    },
+  },
   generate_3d: {
     kind: "other",
     mutating: true,
@@ -509,6 +584,12 @@ export async function executeTool(
         return await generateAudioTool(input, ctx);
       case "generate_3d":
         return await generate3dTool(input, ctx);
+      case "transcribe_audio":
+        return await transcribeAudioTool(input, ctx);
+      case "create_embeddings":
+        return await embeddingsTool(input, ctx);
+      case "upload_media":
+        return await uploadMediaTool(input, ctx);
       default:
         return { output: `Unknown tool: ${name}`, isError: true };
     }

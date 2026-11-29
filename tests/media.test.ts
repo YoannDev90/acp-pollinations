@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { MediaError, enclosureUrl, generateMedia } from "../src/media.js";
+import {
+  DEFAULT_MEDIA_BASE_URL,
+  MediaError,
+  createEmbeddings,
+  enclosureUrl,
+  generateMedia,
+  transcribeAudio,
+  uploadMedia,
+} from "../src/media.js";
 import { startFakeApiServer } from "./helpers/fake-api-server.js";
 import type { FakeApiServer } from "./helpers/fake-api-server.js";
 
@@ -394,5 +402,141 @@ describe("enclosureUrl", () => {
     expect(
       enclosureUrl(new Response("", { headers: { Link: "<https://x>; rel=next" } })),
     ).toBeNull();
+  });
+});
+
+describe("transcribeAudio", () => {
+  it("uploads a multipart file and returns the transcript", async () => {
+    const server = await fakeServer(() => ({ json: { text: "bonjour" } }));
+    const payload = await transcribeAudio({
+      baseUrl: `${server.baseUrl}/`,
+      apiKey: "sk_test",
+      data: new Uint8Array([1, 2, 3]),
+      mimeType: "audio/wav",
+      filename: "clip.wav",
+      model: "whisper",
+      language: "fr",
+      prompt: "names",
+      format: "text",
+      fetchImpl: fetch,
+    });
+    expect(payload).toEqual({ text: "bonjour" });
+    const request = server.requests[0]!;
+    expect(request.url).toBe("/v1/audio/transcriptions");
+    expect(request.headers.authorization).toBe("Bearer sk_test");
+    expect(request.headers["content-type"]).toContain("multipart/form-data");
+    expect(request.body.toString()).toContain("whisper");
+    expect(request.body.toString()).toContain("clip.wav");
+  });
+
+  it("uses the default fetch and surfaces provider errors", async () => {
+    const server = await fakeServer(() => ({
+      status: 400,
+      json: { error: { code: "BAD_REQUEST", message: "bad audio" } },
+    }));
+    await expect(
+      transcribeAudio({
+        baseUrl: server.baseUrl,
+        apiKey: "sk_test",
+        data: new Uint8Array(),
+        mimeType: "audio/mpeg",
+        filename: "clip.mp3",
+      }),
+    ).rejects.toThrow("bad audio");
+  });
+});
+
+describe("createEmbeddings", () => {
+  it("posts the model, dimensions and input", async () => {
+    const server = await fakeServer(() => ({
+      json: { data: [{ embedding: [0.1, 0.2] }], model: "embed" },
+    }));
+    await expect(
+      createEmbeddings({
+        baseUrl: server.baseUrl,
+        apiKey: "sk_test",
+        input: ["a", "b"],
+        model: "embed",
+        dimensions: 2,
+        fetchImpl: fetch,
+      }),
+    ).resolves.toMatchObject({ model: "embed" });
+    const body = JSON.parse(server.requests[0]!.body.toString()) as Record<string, unknown>;
+    expect(body).toEqual({ input: ["a", "b"], model: "embed", dimensions: 2 });
+    expect(server.requests[0]!.headers["content-type"]).toBe("application/json");
+  });
+
+  it("rejects an invalid JSON response", async () => {
+    const server = await fakeServer(() => ({ body: "not json" }));
+    await expect(
+      createEmbeddings({ baseUrl: server.baseUrl, apiKey: "sk_test", input: "a", fetchImpl: fetch }),
+    ).rejects.toThrow("invalid JSON");
+  });
+});
+
+describe("uploadMedia", () => {
+  it("uploads with every optional field", async () => {
+    const server = await fakeServer(() => ({
+      json: { id: "acct/cat", url: "https://media.pollinations.ai/acct/cat" },
+    }));
+    await expect(
+      uploadMedia({
+        baseUrl: `${server.baseUrl}/`,
+        apiKey: "sk_test",
+        data: new Uint8Array([9]),
+        mimeType: "image/png",
+        filename: "cat.png",
+        id: "cat",
+        tags: "pets",
+        safe: "privacy",
+        fetchImpl: fetch,
+      }),
+    ).resolves.toEqual({ id: "acct/cat", url: "https://media.pollinations.ai/acct/cat" });
+    const body = server.requests[0]!.body.toString();
+    expect(body).toContain('name="id"');
+    expect(body).toContain("privacy");
+    expect(body).toContain("pets");
+  });
+
+  it("requires both an id and a URL", async () => {
+    const onlyId = await fakeServer(() => ({ json: { id: "x" } }));
+    await expect(
+      uploadMedia({
+        baseUrl: onlyId.baseUrl,
+        apiKey: "sk_test",
+        data: new Uint8Array(),
+        mimeType: "text/plain",
+        filename: "a.txt",
+        fetchImpl: fetch,
+      }),
+    ).rejects.toThrow("no id or URL");
+
+    const onlyUrl = await fakeServer(() => ({ json: { url: "https://media.pollinations.ai/x" } }));
+    await expect(
+      uploadMedia({
+        baseUrl: onlyUrl.baseUrl,
+        apiKey: "sk_test",
+        data: new Uint8Array(),
+        mimeType: "text/plain",
+        filename: "a.txt",
+        fetchImpl: fetch,
+      }),
+    ).rejects.toThrow("no id or URL");
+  });
+
+  it("reports an unreachable upload host", async () => {
+    await expect(
+      uploadMedia({
+        baseUrl: "http://127.0.0.1:1",
+        apiKey: "sk_test",
+        data: new Uint8Array(),
+        mimeType: "text/plain",
+        filename: "a.txt",
+      }),
+    ).rejects.toThrow("Could not reach");
+  });
+
+  it("publishes the default upload host", () => {
+    expect(DEFAULT_MEDIA_BASE_URL).toBe("https://media.pollinations.ai");
   });
 });

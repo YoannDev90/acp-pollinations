@@ -1,17 +1,28 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { AgentContext } from "@agentclientprotocol/sdk";
 
 import { TOOL_DEFINITIONS, executeTool } from "../src/tools/index.js";
-import { generationContext } from "../src/tools/generation.js";
+import { generationContext, mediaBase } from "../src/tools/generation.js";
 import type { ToolContext } from "../src/tools/index.js";
 import { startFakeApiServer } from "./helpers/fake-api-server.js";
 import type { FakeApiServer } from "./helpers/fake-api-server.js";
+import { createTmpDir } from "./helpers/tmp.js";
 
 const servers: FakeApiServer[] = [];
+const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.close()));
+  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
 });
+
+async function workspace(): Promise<{ path: string; ctx: ToolContext }> {
+  const tmp = await createTmpDir("acp-generation");
+  cleanups.push(tmp.cleanup);
+  return { path: tmp.path, ctx: await context({ cwd: tmp.path, roots: [tmp.path] }) };
+}
 
 async function context(overrides: Partial<ToolContext> = {}): Promise<ToolContext> {
   return {
@@ -167,5 +178,136 @@ describe("media generation tools", () => {
     expect(TOOL_DEFINITIONS.generate_video.title({ prompt: "clip" })).toBe("Generate video clip");
     expect(TOOL_DEFINITIONS.generate_audio.title({ text: "hello" })).toBe("Generate audio hello");
     expect(TOOL_DEFINITIONS.generate_3d.title({ prompt: "cube" })).toBe("Generate 3D cube");
+  });
+});
+
+describe("native API tool guards", () => {
+  it("requires a key before any native media request", async () => {
+    for (const [name, input] of [
+      ["transcribe_audio", { path: "a.wav" }],
+      ["create_embeddings", { input: "a" }],
+      ["upload_media", { path: "a.png" }],
+    ] as const) {
+      const result = await executeTool(name, input, await context({ apiKey: undefined }));
+      expect(result.isError).toBe(true);
+      expect(result.output).toContain("No Pollinations API key");
+    }
+  });
+});
+
+describe("transcribe_audio", () => {
+  it("transcribes a workspace file", async () => {
+    const space = await workspace();
+    await writeFile(join(space.path, "clip.wav"), Buffer.from([1, 2, 3]));
+    const server = await startFakeApiServer(() => ({ json: { text: "bonjour" } }));
+    servers.push(server);
+    const result = await executeTool(
+      "transcribe_audio",
+      { path: "clip.wav", model: "whisper", language: "fr", prompt: "names", format: "text" },
+      { ...space.ctx, apiBaseUrl: server.baseUrl, fetchImpl: fetch },
+    );
+    expect(result.isError).toBeFalsy();
+    expect(result.output).toBe("bonjour");
+    expect(server.requests[0]!.body.toString()).toContain("clip.wav");
+  });
+
+  it("returns the JSON payload when the provider has no plain text", async () => {
+    const space = await workspace();
+    await writeFile(join(space.path, "clip.mp3"), Buffer.from([1]));
+    const server = await startFakeApiServer(() => ({ json: { segments: [] } }));
+    servers.push(server);
+    const result = await executeTool(
+      "transcribe_audio",
+      { path: "clip.mp3" },
+      { ...space.ctx, apiBaseUrl: server.baseUrl, fetchImpl: fetch },
+    );
+    expect(result.output).toContain("segments");
+  });
+});
+
+describe("create_embeddings", () => {
+  it("returns a compact JSON response", async () => {
+    const server = await startFakeApiServer(() => ({ json: { data: [{ embedding: [1, 2] }] } }));
+    servers.push(server);
+    const result = await executeTool(
+      "create_embeddings",
+      { input: "hello", model: "embed", dimensions: 2 },
+      await context({ apiBaseUrl: server.baseUrl, fetchImpl: fetch }),
+    );
+    expect(result.output).toContain("embedding");
+    const body = JSON.parse(server.requests[0]!.body.toString()) as Record<string, unknown>;
+    expect(body).toEqual({ input: "hello", model: "embed", dimensions: 2 });
+  });
+
+  it("writes a requested file", async () => {
+    const space = await workspace();
+    const server = await startFakeApiServer(() => ({ json: { data: [] } }));
+    servers.push(server);
+    const result = await executeTool(
+      "create_embeddings",
+      { input: ["a", "b"], path: "vectors.json" },
+      { ...space.ctx, apiBaseUrl: server.baseUrl, fetchImpl: fetch },
+    );
+    expect(result.output).toContain("vectors.json");
+    expect(JSON.parse(await (await import("node:fs/promises")).readFile(join(space.path, "vectors.json"), "utf8"))).toEqual({ data: [] });
+  });
+
+  it("rejects invalid input shapes", async () => {
+    for (const input of ["", [], [1]]) {
+      const result = await executeTool("create_embeddings", { input }, await context());
+      expect(result.isError).toBe(true);
+      expect(result.output).toContain("array of strings");
+    }
+  });
+
+  it("truncates a very large response", async () => {
+    const server = await startFakeApiServer(() => ({ json: { big: "x".repeat(30_000) } }));
+    servers.push(server);
+    const result = await executeTool(
+      "create_embeddings",
+      { input: "hello" },
+      await context({ apiBaseUrl: server.baseUrl, fetchImpl: fetch }),
+    );
+    expect(result.output).toContain("output truncated");
+    expect(result.output.length).toBeLessThan(20_100);
+  });
+});
+
+describe("upload_media", () => {
+  it("uploads a workspace file", async () => {
+    const space = await workspace();
+    await writeFile(join(space.path, "cat.png"), Buffer.from([1]));
+    const server = await startFakeApiServer(() => ({
+      json: { id: "acct/cat", url: "https://media.pollinations.ai/acct/cat" },
+    }));
+    servers.push(server);
+    const result = await executeTool(
+      "upload_media",
+      { path: "cat.png", id: "cat", tags: "pets", privacy: true },
+      { ...space.ctx, mediaBaseUrl: server.baseUrl, apiBaseUrl: "https://gen.pollinations.ai", fetchImpl: fetch },
+    );
+    expect(result.isError).toBeFalsy();
+    expect(result.output).toContain("https://media.pollinations.ai/acct/cat");
+    expect(server.requests[0]!.url).toBe("/upload");
+    const body = server.requests[0]!.body.toString();
+    expect(body).toContain("privacy");
+    expect(body).toContain("pets");
+  });
+
+  it("uses the public upload host by default", () => {
+    expect(mediaBase({} as ToolContext)).toBe("https://media.pollinations.ai");
+  });
+
+  it("sends an unknown file type as a binary upload", async () => {
+    const space = await workspace();
+    await writeFile(join(space.path, "asset.bin"), Buffer.from([1]));
+    const server = await startFakeApiServer(() => ({ json: { id: "x", url: "https://media/x" } }));
+    servers.push(server);
+    const result = await executeTool(
+      "upload_media",
+      { path: "asset.bin" },
+      { ...space.ctx, mediaBaseUrl: server.baseUrl, fetchImpl: fetch },
+    );
+    expect(result.isError).toBeFalsy();
   });
 });

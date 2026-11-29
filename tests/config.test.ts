@@ -17,6 +17,7 @@ import {
   resolveSessionDefaults,
 } from "../src/config.js";
 import type { AgentConfig } from "../src/config.js";
+import { DEFAULT_MEDIA_BASE_URL } from "../src/media.js";
 import { createTmpDir } from "./helpers/tmp.js";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -423,11 +424,12 @@ describe("describeSettings", () => {
     const byLabel = (label: string): string =>
       rows.find((row) => row.startsWith(label)) ?? "<missing>";
 
-    expect(rows).toHaveLength(15);
+    expect(rows).toHaveLength(16);
     expect(byLabel("model")).toBe(`model${" ".repeat(23)} from-file  [file]`);
     expect(byLabel("default_mode")).toContain("build  [default]");
     expect(byLabel("skill_roots")).toContain("auto  [default]");
     expect(byLabel("mcp_servers")).toContain("0 configured  [default]");
+    expect(byLabel("media_base_url")).toContain(`${DEFAULT_MEDIA_BASE_URL}  [default]`);
   });
 
   it("labels a value the environment supplies", async () => {
@@ -539,6 +541,7 @@ describe("BYOP and resilience settings", () => {
         POLLINATIONS_AUTH_BASE_URL: "https://auth.test/",
         POLLINATIONS_APP_KEY: "pk_env",
         POLLINATIONS_AUTH_SCOPE: "profile usage models",
+        POLLINATIONS_MEDIA_BASE_URL: "https://media.test/",
         POLLINATIONS_HOME: "/tmp/acp-home",
       },
       "sk",
@@ -549,6 +552,7 @@ describe("BYOP and resilience settings", () => {
     expect(config.authBaseUrl).toBe("https://auth.test");
     expect(config.appKey).toBe("pk_env");
     expect(config.authScope).toBe("profile usage models");
+    expect(config.mediaBaseUrl).toBe("https://media.test");
     expect(config.credentialsFile).toBe("/tmp/acp-home/credentials.json");
   });
 
@@ -559,6 +563,7 @@ describe("BYOP and resilience settings", () => {
       auth_base_url: "https://auth.file",
       app_key: "none",
       auth_scope: "profile",
+      media_base_url: "https://media.file",
     });
 
     expect(config.modelFallbacks).toEqual(["a", "b"]);
@@ -566,6 +571,7 @@ describe("BYOP and resilience settings", () => {
     expect(config.authBaseUrl).toBe("https://auth.file");
     expect(config.appKey).toBeUndefined();
     expect(config.authScope).toBe("profile");
+    expect(config.mediaBaseUrl).toBe("https://media.file");
   });
 
   it("falls back to auto for an unknown caching mode", () => {

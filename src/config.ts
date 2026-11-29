@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
+import { DEFAULT_MEDIA_BASE_URL } from "./media.js";
 import { stripTrailingSlashes } from "./net.js";
 import {
   findSettingsFile,
@@ -80,6 +81,8 @@ export type AgentConfig = {
   authScope?: string;
   /** Credentials file written by the native device login. */
   credentialsFile?: string;
+  /** Upload host for generated and user media. */
+  mediaBaseUrl?: string;
   /** Maximum number of model requests within one prompt turn. */
   maxTurnRequests: number;
   /**
@@ -451,6 +454,13 @@ export function resolveEnvConfig(
     ["auth_scope", "authScope"],
     DEFAULT_AUTH_SCOPE,
   );
+  const mediaBaseUrl = authStringOption(
+    env,
+    configFile,
+    "POLLINATIONS_MEDIA_BASE_URL",
+    ["media_base_url", "mediaBaseUrl"],
+    DEFAULT_MEDIA_BASE_URL,
+  );
 
   const model =
     env.POLLINATIONS_MODEL?.trim() ||
@@ -466,6 +476,7 @@ export function resolveEnvConfig(
     authBaseUrl: stripTrailingSlashes(authBaseUrl),
     ...(appKey !== undefined ? { appKey } : {}),
     authScope,
+    mediaBaseUrl: stripTrailingSlashes(mediaBaseUrl),
     credentialsFile: join(home, "credentials.json"),
     maxTurnRequests:
       Number.isFinite(maxTurnRequests) && maxTurnRequests >= 0
@@ -644,6 +655,12 @@ export async function describeSettings(
       value: config.authScope as string,
       variable: "POLLINATIONS_AUTH_SCOPE",
       keys: ["auth_scope", "authScope"],
+    },
+    {
+      label: "media_base_url",
+      value: config.mediaBaseUrl as string,
+      variable: "POLLINATIONS_MEDIA_BASE_URL",
+      keys: ["media_base_url", "mediaBaseUrl"],
     },
     {
       label: "permission_mode",

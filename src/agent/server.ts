@@ -1959,6 +1959,7 @@ export function createPollinationsAgent(
           mcpTools: session.mcpTools,
           apiKey: config.apiKey,
           apiBaseUrl: config.baseUrl,
+          mediaBaseUrl: config.mediaBaseUrl,
           fetchImpl: options.fetchImpl,
           approve: ({ name, kind, title, rawInput }) =>
             requestPermission({

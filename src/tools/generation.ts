@@ -1,5 +1,15 @@
-import { generateMedia } from "../media.js";
+import { readFile, writeFile } from "node:fs/promises";
+import { basename, extname } from "node:path";
+
+import {
+  DEFAULT_MEDIA_BASE_URL,
+  createEmbeddings,
+  generateMedia,
+  transcribeAudio,
+  uploadMedia,
+} from "../media.js";
 import type { MediaKind } from "../media.js";
+import { resolveInRoots } from "../paths.js";
 import type { ToolContext, ToolExecutionResult } from "./index.js";
 
 /** Shared argument handling for the media tools. */
@@ -101,4 +111,130 @@ export function generate3dTool(
   ctx: ToolContext,
 ): Promise<ToolExecutionResult> {
   return runMediaTool("generate_3d", "3d", "prompt", input, ctx);
+}
+
+export async function transcribeAudioTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const resolved = generationContext("transcribe_audio", ctx);
+  if ("output" in resolved) return resolved;
+  const path = await resolveInRoots(input.path, ctx);
+  const data = await readFile(path);
+  const payload = await transcribeAudio({
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    data,
+    mimeType: mimeOf(path),
+    filename: basename(path),
+    ...(stringOf(input.model) ? { model: stringOf(input.model) as string } : {}),
+    ...(stringOf(input.language) ? { language: stringOf(input.language) as string } : {}),
+    ...(stringOf(input.prompt) ? { prompt: stringOf(input.prompt) as string } : {}),
+    ...(stringOf(input.format) ? { format: stringOf(input.format) as string } : {}),
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+  });
+  return { output: transcriptText(payload), }
+
+;
+}
+
+export async function embeddingsTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const resolved = generationContext("create_embeddings", ctx);
+  if ("output" in resolved) return resolved;
+  const values = embeddingInput(input.input);
+  if (!values) {
+    return { output: "create_embeddings requires `input` as a string or an array of strings.", isError: true };
+  }
+  const dimensions = typeof input.dimensions === "number" ? input.dimensions : undefined;
+  const model = stringOf(input.model);
+  const payload = await createEmbeddings({
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    input: values,
+    ...(model ? { model } : {}),
+    ...(dimensions !== undefined ? { dimensions } : {}),
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+  });
+  const json = JSON.stringify(payload, null, 2);
+  const path = stringOf(input.path);
+  if (path) {
+    const target = await resolveInRoots(path, ctx);
+    await writeFile(target, `${json}\n`, "utf8");
+    return { output: `Wrote embeddings to ${target}.`, locations: [{ path: target }] };
+  }
+  return { output: clipText(json) };
+}
+
+export async function uploadMediaTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  const resolved = generationContext("upload_media", ctx);
+  if ("output" in resolved) return resolved;
+  const path = await resolveInRoots(input.path, ctx);
+  const data = await readFile(path);
+  const result = await uploadMedia({
+    baseUrl: mediaBase(ctx),
+    apiKey: resolved.apiKey,
+    data,
+    mimeType: mimeOf(path),
+    filename: basename(path),
+    ...(stringOf(input.id) ? { id: stringOf(input.id) as string } : {}),
+    ...(stringOf(input.tags) ? { tags: stringOf(input.tags) as string } : {}),
+    ...(input.privacy === true ? { safe: "privacy" } : {}),
+    fetchImpl: ctx.fetchImpl,
+    signal: ctx.signal,
+  });
+  return { output: `Uploaded ${result.url}\nId: ${result.id}` };
+}
+
+export function mediaBase(ctx: ToolContext): string {
+  return ctx.mediaBaseUrl ?? DEFAULT_MEDIA_BASE_URL;
+}
+
+function embeddingInput(value: unknown): string | string[] | null {
+  if (typeof value === "string" && value.trim()) return value;
+  if (Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === "string")) {
+    return value;
+  }
+  return null;
+}
+
+function transcriptText(payload: Record<string, unknown>): string {
+  return typeof payload.text === "string" ? payload.text : clipText(JSON.stringify(payload, null, 2));
+}
+
+function clipText(value: string, max = 20_000): string {
+  return value.length <= max ? value : `${value.slice(0, max)}\n… output truncated`;
+}
+
+function stringOf(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function mimeOf(path: string): string {
+  const extension = extname(path).toLowerCase();
+  const types: Record<string, string> = {
+    ".mp3": "audio/mpeg",
+    ".mpga": "audio/mpeg",
+    ".mpeg": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".mp4": "video/mp4",
+    ".webm": "audio/webm",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".glb": "model/gltf-binary",
+    ".json": "application/json",
+    ".txt": "text/plain",
+  };
+  return types[extension] ?? "application/octet-stream";
 }

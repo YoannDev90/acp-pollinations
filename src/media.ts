@@ -262,3 +262,146 @@ function numberOf(payload: Record<string, unknown> | null, key: string): number 
   }
   return null;
 }
+
+/** Default upload host; generation and account APIs live on another host. */
+export const DEFAULT_MEDIA_BASE_URL = "https://media.pollinations.ai";
+
+export type TranscribeOptions = {
+  baseUrl: string;
+  apiKey: string;
+  data: Uint8Array;
+  mimeType: string;
+  filename: string;
+  model?: string;
+  language?: string;
+  prompt?: string;
+  format?: string;
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+};
+
+/** Transcribes a local audio file through the OpenAI-compatible endpoint. */
+export async function transcribeAudio(
+  options: TranscribeOptions,
+): Promise<Record<string, unknown>> {
+  const form = new FormData();
+  form.set("file", new Blob([new Uint8Array(options.data)], { type: options.mimeType }), options.filename);
+  if (options.model) form.set("model", options.model);
+  if (options.language) form.set("language", options.language);
+  if (options.prompt) form.set("prompt", options.prompt);
+  if (options.format) form.set("response_format", options.format);
+  return postForm(`${stripTrailingSlashes(options.baseUrl)}/v1/audio/transcriptions`, form, options);
+}
+
+export type EmbeddingOptions = {
+  baseUrl: string;
+  apiKey: string;
+  input: string | string[];
+  model?: string;
+  dimensions?: number;
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+};
+
+/** Creates text or multimodal embeddings. */
+export async function createEmbeddings(
+  options: EmbeddingOptions,
+): Promise<Record<string, unknown>> {
+  const body: Record<string, unknown> = { input: options.input };
+  if (options.model) body.model = options.model;
+  if (options.dimensions !== undefined) body.dimensions = options.dimensions;
+  return postJson(`${stripTrailingSlashes(options.baseUrl)}/v1/embeddings`, body, options);
+}
+
+export type UploadOptions = {
+  baseUrl: string;
+  apiKey: string;
+  data: Uint8Array;
+  mimeType: string;
+  filename: string;
+  id?: string;
+  tags?: string;
+  /** `privacy` strips image metadata before storage. */
+  safe?: string;
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+};
+
+/** Uploads one local file and returns its public media URL. */
+export async function uploadMedia(
+  options: UploadOptions,
+): Promise<{ id: string; url: string }> {
+  const form = new FormData();
+  form.set("file", new Blob([new Uint8Array(options.data)], { type: options.mimeType }), options.filename);
+  if (options.id) form.set("id", options.id);
+  if (options.tags) form.set("tags", options.tags);
+  if (options.safe) form.set("safe", options.safe);
+  const payload = await postForm(
+    `${stripTrailingSlashes(options.baseUrl)}/upload`,
+    form,
+    options,
+  );
+  const id = textOf(payload, "id");
+  const url = textOf(payload, "url");
+  if (!id || !url) {
+    throw new MediaError("The Pollinations media upload returned no id or URL.");
+  }
+  return { id, url };
+}
+
+type ApiOptions = {
+  apiKey: string;
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+};
+
+async function postForm(
+  url: string,
+  form: FormData,
+  options: ApiOptions,
+): Promise<Record<string, unknown>> {
+  return apiJson(url, { method: "POST", body: form }, options);
+}
+
+async function postJson(
+  url: string,
+  body: Record<string, unknown>,
+  options: ApiOptions,
+): Promise<Record<string, unknown>> {
+  return apiJson(
+    url,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    options,
+  );
+}
+
+async function apiJson(
+  url: string,
+  init: RequestInit,
+  options: ApiOptions,
+): Promise<Record<string, unknown>> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      ...init,
+      headers: { Authorization: `Bearer ${options.apiKey}`, Accept: "application/json", ...init.headers },
+      signal: options.signal ?? AbortSignal.timeout(60_000),
+    });
+  } catch (error) {
+    throw new MediaError(
+      `Could not reach the Pollinations API: ${(error as Error).message}`,
+    );
+  }
+  const text = await response.text();
+  const payload = parseObject(text);
+  if (!response.ok) {
+    throw new MediaError(describeFailure(response.status, payload), response.status, text);
+  }
+  if (!payload) throw new MediaError("The Pollinations API returned an invalid JSON response.");
+  return payload;
+}
