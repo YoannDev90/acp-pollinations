@@ -69,6 +69,7 @@ Legend: ✅ implemented, ❌ not implemented (optional in most cases).
 | `bash` | ✅ | execute | yes |
 | `generate_image` | ✅ | other | yes |
 | `edit_image` | ✅ | other | yes |
+| `list_media_models` | ✅ | read | no |
 | `generate_video` | ✅ | other | yes |
 | `generate_audio` | ✅ | other | yes |
 | `generate_3d` | ✅ | other | yes |
@@ -80,6 +81,10 @@ Legend: ✅ implemented, ❌ not implemented (optional in most cases).
 | `delete_site` | ✅ | other | yes |
 | `create_sandbox` | ✅ | other | yes |
 | `list_sandboxes` | ✅ | read | no |
+| `sandbox_logs` | ✅ | read | no |
+| `sandbox_metrics` | ✅ | read | no |
+| `pause_sandbox` | ✅ | other | yes |
+| `set_sandbox_timeout` | ✅ | other | yes |
 | `delete_sandbox` | ✅ | other | yes |
 
 File and shell tools are confined to the session workspace root set (symlinks resolved).
@@ -122,6 +127,9 @@ File and shell tools are confined to the session workspace root set (symlinks re
 | Context usage + cost reporting | ✅ | `usage_update` |
 | Account balance and usage | ✅ | `/usage` reads `/account/balance`, `/account/usage`, `/account/key/usage`, and `/account/usage/daily` |
 | Quests and rewards | ✅ | `/quests` reads `/account/quests` and `/account/quests/rewards` |
+| Media model catalogues | ✅ | `/models` and `list_media_models` read `/image/models`, `/video/models`, `/audio/models`, `/3d/models`, and `/embeddings/models` |
+| Model health | ✅ | `/model-status` reads `/models/status` over a 1–10080 minute window |
+| Sandbox lifecycle | ✅ | `sandbox_logs`, `sandbox_metrics`, `pause_sandbox`, and `set_sandbox_timeout` alongside create/list/delete |
 | Request pacing | ✅ | `POLLINATIONS_REQUEST_INTERVAL_MS` spaces chat, media, hosting, and sandbox requests; `/limits` reports it |
 | Native BYOP device login | ✅ | `--login`; app-key attribution, atomic `0600` credentials |
 | Model fallback chains | ✅ | up to four compatible models per request |

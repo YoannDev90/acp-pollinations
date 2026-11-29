@@ -194,7 +194,9 @@ balance, and today's spend. `POLLINATIONS_REQUEST_INTERVAL_MS=5000` spaces every
 chat, media, hosting, and sandbox request so a free key does not answer `429`.
 Retries still honour `Retry-After` when the server sends one. `/quests` lists
 available quests, their Pollen rewards, and any earned reward still unclaimed;
-claiming stays on the Pollinations dashboard.
+claiming stays on the Pollinations dashboard. `/model-status [minutes]` reads
+the public model-health feed so a failing model is distinguishable from a rate
+limit or a balance problem.
 
 A `402` from the model API surfaces the Pollinations error code
 (`INSUFFICIENT_BALANCE`, `KEY_BUDGET_EXHAUSTED`, `QUEST_POLLEN_ONLY`) with a
@@ -242,9 +244,10 @@ File and shell tools run inside the session workspace root set:
 | `ask_user`    | other   | no       |
 
 Pollinations media and hosting tools are also available: `generate_image`,
-`edit_image`, `generate_video`, `generate_audio`, `generate_3d`,
-`transcribe_audio`, `create_embeddings`, `upload_media`, `deploy_site`,
-`list_sites`, `delete_site`, `create_sandbox`, `list_sandboxes`, and
+`edit_image`, `list_media_models`, `generate_video`, `generate_audio`,
+`generate_3d`, `transcribe_audio`, `create_embeddings`, `upload_media`,
+`deploy_site`, `list_sites`, `delete_site`, `create_sandbox`, `list_sandboxes`,
+`sandbox_logs`, `sandbox_metrics`, `pause_sandbox`, `set_sandbox_timeout`, and
 `delete_sandbox`. They spend Pollen except for the read-only listings. Pass
 `edit_image` a public URL or data URI; upload local files with `upload_media`
 first.
@@ -252,9 +255,14 @@ first.
 Mutating tools raise `session/request_permission` in `ask` mode. Read-only tools
 run without prompting. Plan mode disables mutations entirely.
 
-Slash commands: `/help`, `/status`, `/model`, `/mode`, `/reasoning`, `/clear`,
-`/cost`, `/usage`, `/limits`, `/quests`, `/connections`, `/tools`, `/skills`, `/compact`,
-`/sessions`, `/delete`.
+Slash commands: `/help`, `/status`, `/model`, `/models`, `/model-status`,
+`/mode`, `/reasoning`, `/clear`, `/cost`, `/usage`, `/limits`, `/quests`,
+`/connections`, `/tools`, `/skills`, `/compact`, `/sessions`, `/delete`.
+
+`/models image|video|audio|3d|embedding` lists the public media catalogue.
+`/model-status [minutes]` reads `/models/status` and shows the busiest and least
+healthy models over a rolling window. The same catalogue is available to the
+model through `list_media_models`.
 
 ## Skills
 

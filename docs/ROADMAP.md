@@ -27,21 +27,25 @@
 - Saved model ids resolve canonical names and catalogue aliases; the picker
   shows the publisher when the catalogue provides one.
 
+### Pollinations-native media and hosting
+
+- `generate_image`, `edit_image`, `generate_video`, `generate_audio`,
+  `generate_3d`, `transcribe_audio`, `create_embeddings`, and `upload_media`.
+- Async media jobs (`Prefer: respond-async`, `/v1/jobs/{id}`) with bounded
+  polling for long video work.
+- `deploy_site` plus site listing and deletion, gated by `machines`.
+- Sandbox create/list/delete, then logs, metrics, pause, and lease extension.
+- `/models` media catalogues and `list_media_models`; `/model-status` reads the
+  public model-health feed.
+
 ## Priority candidates
 
-### Pollinations-native tools
+### Media production follow-ups
 
-The agent currently edits code; Pollinations can also produce the assets a
-project needs:
-
-- `generate_image`, `generate_video`, `generate_audio`, `generate_3d`,
-  `transcribe_audio`, and `embed` tools backed by the matching endpoints.
-- `upload_media` through `POST https://media.pollinations.ai/upload`, returning
-  a public URL the model can put in HTML, Markdown, or a diff.
-- Async media jobs (`Prefer: respond-async`, `/v1/jobs/{id}`) so long video
-  work reports progress through `tool_call_update` instead of blocking a turn.
-- A `deploy_site` tool for static previews at `<name>.pollinations.app`, gated
-  by the `machines` permission and an explicit user confirmation.
+- Speech generation, timestamps for captions, voice changing, voice isolation,
+  and stem separation.
+- An OpenAI-compatible `/v1/images/generations` adapter if interop needs it;
+  the native `/image/{prompt}` tool already covers generation.
 
 ### Hosted MCP presets
 
