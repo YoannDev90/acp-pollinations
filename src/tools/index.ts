@@ -1437,9 +1437,10 @@ async function bashTool(
 ): Promise<ToolExecutionResult> {
   const command = typeof input.command === "string" ? input.command.trim() : "";
   if (!command) throw new ToolError("A non-empty `command` is required");
+  const safeCommand = maskSecrets(command);
 
   process.stderr.write(
-    `Pollinations: bash session=${ctx.sessionId} command=${truncate(command, 120)}\n`,
+    `Pollinations: bash session=${ctx.sessionId} command=${truncate(safeCommand, 120)}\n`,
   );
 
   const run = ctx.clientCapabilities?.terminal
@@ -1453,7 +1454,7 @@ async function bashTool(
       ? "succeeded"
       : `failed with exit code ${result.exitCode}`;
   return {
-    output: clip(`$ ${command}\n${result.output}\n[command ${status}]`.trim()),
+    output: clip(`$ ${safeCommand}\n${result.output}\n[command ${status}]`.trim()),
     isError: result.exitCode !== 0,
     ...(result.terminalId ? { terminalId: result.terminalId } : {}),
   };

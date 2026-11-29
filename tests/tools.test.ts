@@ -706,6 +706,17 @@ describe("executeTool", () => {
       expect(result.output).toContain("hi");
     });
 
+    it("masks secrets in the command and its output", async () => {
+      const { context } = await makeWorkspace();
+      const secret = `sk_${"a".repeat(32)}`;
+
+      const result = await executeTool("bash", { command: `echo ${secret}` }, context);
+
+      expectSuccess(result);
+      expect(result.output).not.toContain(secret);
+      expect(result.output).toContain("<[redacted_secret]>");
+    });
+
     it("truncates oversized output", async () => {
       const { context } = await makeWorkspace();
 
