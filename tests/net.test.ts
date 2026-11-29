@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { isRetryableStatus, retryDelayMs, sleep, stripTrailingSlashes } from "../src/net.js";
+import {
+  createRequestPacer,
+  isRetryableStatus,
+  retryDelayMs,
+  sleep,
+  stripTrailingSlashes,
+} from "../src/net.js";
 
 /** A response carrying only the headers the backoff reads. */
 function responseWith(headers: Record<string, string>): Response {
@@ -64,7 +70,7 @@ describe("sleep", () => {
     const pending = sleep(10_000, controller.signal);
     controller.abort();
 
-    await expect(pending).rejects.toThrow("aborted");
+    await expect(pending).rejects.toMatchObject({ name: "AbortError", message: "aborted" });
   });
 
   it("rejects immediately for a signal already aborted", async () => {
@@ -94,5 +100,30 @@ describe("stripTrailingSlashes", () => {
 
   it("keeps slashes that are not trailing", () => {
     expect(stripTrailingSlashes("https://example.test/v1/models")).toBe("https://example.test/v1/models");
+  });
+});
+
+describe("createRequestPacer", () => {
+  it("does nothing for a zero interval", async () => {
+    const pace = createRequestPacer(0);
+    await expect(pace()).resolves.toBeUndefined();
+    await expect(pace()).resolves.toBeUndefined();
+  });
+
+  it("spaces request starts", async () => {
+    const pace = createRequestPacer(30);
+    const started = Date.now();
+    await pace();
+    await pace();
+    expect(Date.now() - started).toBeGreaterThanOrEqual(20);
+  });
+
+  it("rejects a waiting caller when the signal aborts", async () => {
+    const pace = createRequestPacer(10_000);
+    await pace();
+    const controller = new AbortController();
+    const pending = pace(controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError", message: "aborted" });
   });
 });
