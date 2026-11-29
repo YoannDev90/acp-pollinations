@@ -116,7 +116,8 @@ Configuration is read from environment variables first, then from an editable
 file `$POLLINATIONS_HOME/config-acp` (JSON, also tried as `config-acp.json`
 then `config.json`). Keys: `model`, `model_fallbacks`, `base_url`,
 `permission_mode`, `max_turn_requests`, `compaction_threshold_tokens`, `api_key`,
-`skill_roots`, `prompt_caching`, `auth_base_url`, `app_key`, `auth_scope`.
+`skill_roots`, `prompt_caching`, `auth_base_url`, `app_key`, `auth_scope`,
+`media_base_url`, `mcp_presets`, `request_interval_ms`.
 Environment variables take precedence; only the key falls back to
 `credentials.json`.
 
@@ -130,6 +131,7 @@ Environment variables take precedence; only the key falls back to
 | `POLLINATIONS_AUTH_BASE_URL`      | `https://enter.pollinations.ai` | Base URL for the native device login.                                                                              |
 | `POLLINATIONS_APP_KEY`            | built-in `pk_...`             | App key sent by `--login`; `none` sends no app key.                                                                  |
 | `POLLINATIONS_AUTH_SCOPE`         | `profile usage`               | Scopes requested by the native login.                                                                                |
+| `POLLINATIONS_REQUEST_INTERVAL_MS`| `0`                           | Minimum delay between request starts. Free accounts allow one request every five seconds, so set `5000`.             |
 | `POLLINATIONS_HOME`               | `~/.pollinations`             | Home for credentials, sessions, and logs.                                                                            |
 | `ACP_MAX_TURN_REQUESTS`           | `0`                           | Ceiling on model requests per prompt turn. `0` means unlimited.                                                      |
 | `ACP_COMPACTION_THRESHOLD_TOKENS` | `0` (auto)                    | Prompt tokens at/above which a transcript is summarised. `0` = 85% of the model's context window; negative disables. |
@@ -181,11 +183,16 @@ retries once without it and leaves the rest of the turn intact.
 ## Account usage
 
 `/usage` reads the Pollinations Account API. It prints the key balance, the
-account-wide balance when the key is not budgeted, and usage from
-`/account/usage` (falling back to `/account/key/usage`). A `401` asks for a new
-login, a `403` asks for the `usage` scope, and network failures are reported as
-a note rather than failing the session. The same endpoint is not used for model
-traffic.
+account-wide balance when the key is not budgeted, usage from
+`/account/usage` (falling back to `/account/key/usage`), and today's spend from
+`/account/usage/daily`. A `401` asks for a new login, a `403` asks for the
+`usage` scope, and network failures are reported as a note rather than failing
+the session. The same endpoint is not used for model traffic.
+
+`/limits` shows the configured request interval, the free-tier pacing note, the
+balance, and today's spend. `POLLINATIONS_REQUEST_INTERVAL_MS=5000` spaces every
+chat, media, hosting, and sandbox request so a free key does not answer `429`.
+Retries still honour `Retry-After` when the server sends one.
 
 A `402` from the model API surfaces the Pollinations error code
 (`INSUFFICIENT_BALANCE`, `KEY_BUDGET_EXHAUSTED`, `QUEST_POLLEN_ONLY`) with a
@@ -236,7 +243,8 @@ Mutating tools raise `session/request_permission` in `ask` mode. Read-only tools
 run without prompting. Plan mode disables mutations entirely.
 
 Slash commands: `/help`, `/status`, `/model`, `/mode`, `/reasoning`, `/clear`,
-`/cost`, `/usage`, `/tools`, `/skills`, `/compact`, `/sessions`, `/delete`.
+`/cost`, `/usage`, `/limits`, `/connections`, `/tools`, `/skills`, `/compact`,
+`/sessions`, `/delete`.
 
 ## Skills
 
