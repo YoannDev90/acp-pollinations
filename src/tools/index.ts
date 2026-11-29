@@ -13,6 +13,7 @@ import type {
 import { methods } from "@agentclientprotocol/sdk";
 
 import type { LlmToolDefinition } from "../llm.js";
+import type { RequestPacer } from "../net.js";
 import type { McpToolBinding } from "../mcp/index.js";
 import { ToolError } from "../errors.js";
 import { resolveInRoots } from "../paths.js";
@@ -118,6 +119,8 @@ export type ToolContext = {
   mediaBaseUrl?: string;
   /** Injected HTTP client, so tests never reach the network. */
   fetchImpl?: typeof fetch;
+  /** Spaces request starts for free Pollinations accounts. */
+  pace?: RequestPacer;
   client: AgentContext;
   clientCapabilities: ClientCapabilities | null;
   signal: AbortSignal;

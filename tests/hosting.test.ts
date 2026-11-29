@@ -44,6 +44,21 @@ describe("sites", () => {
     expect(server.requests[0]!.headers.authorization).toBe("Bearer sk_test");
   });
 
+  it("paces the listing request", async () => {
+    const server = await fakeServer(() => ({ json: { data: [site] } }));
+    let paced = 0;
+    await listSites({
+      baseUrl: server.baseUrl,
+      apiKey: "sk_test",
+      fetchImpl: fetch,
+      pace: () => {
+        paced += 1;
+        return Promise.resolve();
+      },
+    });
+    expect(paced).toBe(1);
+  });
+
   it("survives a listing without data or limits", async () => {
     const server = await fakeServer(() => ({ json: {} }));
     await expect(

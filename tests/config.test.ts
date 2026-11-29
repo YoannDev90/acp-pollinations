@@ -185,6 +185,7 @@ describe("resolveEnvConfig", () => {
       baseUrl: "https://camel.test",
       maxTurnRequests: 4,
       compactionThresholdTokens: 1500,
+      requestIntervalMs: 0,
     });
 
     expect(config.permissionMode).toBe("allow");
@@ -330,6 +331,7 @@ function baseConfig(overrides: Partial<AgentConfig> = {}): AgentConfig {
     maxTurnRequests: 8,
     permissionMode: "ask",
     compactionThresholdTokens: 0,
+    requestIntervalMs: 0,
     defaultMode: "build",
     defaultReasoning: "medium",
     ...overrides,
@@ -424,13 +426,14 @@ describe("describeSettings", () => {
     const byLabel = (label: string): string =>
       rows.find((row) => row.startsWith(label)) ?? "<missing>";
 
-    expect(rows).toHaveLength(17);
+    expect(rows).toHaveLength(18);
     expect(byLabel("model")).toBe(`model${" ".repeat(23)} from-file  [file]`);
     expect(byLabel("default_mode")).toContain("build  [default]");
     expect(byLabel("skill_roots")).toContain("auto  [default]");
     expect(byLabel("mcp_servers")).toContain("0 configured  [default]");
     expect(byLabel("media_base_url")).toContain(`${DEFAULT_MEDIA_BASE_URL}  [default]`);
     expect(byLabel("mcp_presets")).toContain("none  [default]");
+    expect(byLabel("request_interval_ms")).toContain("0  [default]");
   });
 
   it("prints hosted MCP presets when configured", async () => {
@@ -555,6 +558,7 @@ describe("BYOP and resilience settings", () => {
         POLLINATIONS_AUTH_SCOPE: "profile usage models",
         POLLINATIONS_MEDIA_BASE_URL: "https://media.test/",
         POLLINATIONS_MCP_PRESETS: "pollinations, composio,pollinations,,",
+        POLLINATIONS_REQUEST_INTERVAL_MS: "5000",
         POLLINATIONS_HOME: "/tmp/acp-home",
       },
       "sk",
@@ -567,6 +571,7 @@ describe("BYOP and resilience settings", () => {
     expect(config.authScope).toBe("profile usage models");
     expect(config.mediaBaseUrl).toBe("https://media.test");
     expect(config.mcpPresets).toEqual(["pollinations", "composio"]);
+    expect(config.requestIntervalMs).toBe(5000);
     expect(config.credentialsFile).toBe("/tmp/acp-home/credentials.json");
   });
 
@@ -579,6 +584,7 @@ describe("BYOP and resilience settings", () => {
       auth_scope: "profile",
       media_base_url: "https://media.file",
       mcp_presets: "machines",
+      request_interval_ms: "2500",
     });
 
     expect(config.modelFallbacks).toEqual(["a", "b"]);
@@ -588,6 +594,7 @@ describe("BYOP and resilience settings", () => {
     expect(config.authScope).toBe("profile");
     expect(config.mediaBaseUrl).toBe("https://media.file");
     expect(config.mcpPresets).toEqual(["machines"]);
+    expect(config.requestIntervalMs).toBe(2500);
   });
 
   it("falls back to auto for an unknown caching mode", () => {
@@ -640,5 +647,12 @@ describe("BYOP and resilience settings", () => {
     });
     expect(optedOut.join("\n")).toContain("app_key");
     expect(optedOut.join("\n")).toContain("none");
+  });
+});
+
+describe("request interval", () => {
+  it("clamps an invalid interval to zero", () => {
+    const config = resolveEnvConfig({ POLLINATIONS_REQUEST_INTERVAL_MS: "-1" }, "sk_test");
+    expect(config.requestIntervalMs).toBe(0);
   });
 });

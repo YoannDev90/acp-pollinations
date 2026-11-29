@@ -59,11 +59,21 @@ describe("deploy_site", () => {
     const server = await startFakeApiServer(() => ({ json: site }));
     servers.push(server);
 
+    let paced = 0;
     const result = await executeTool(
       "deploy_site",
       { name: "demo" },
-      { ...space.ctx, apiBaseUrl: server.baseUrl, fetchImpl: fetch },
+      {
+        ...space.ctx,
+        apiBaseUrl: server.baseUrl,
+        fetchImpl: fetch,
+        pace: () => {
+          paced += 1;
+          return Promise.resolve();
+        },
+      },
     );
+    expect(paced).toBe(1);
     expect(result.isError).toBeFalsy();
     expect(result.output).toContain("https://demo.pollinations.app");
     expect(result.output).toContain("Skipped 5");

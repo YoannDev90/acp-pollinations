@@ -72,11 +72,20 @@ describe("generate_image", () => {
       body: "binary",
     }));
     servers.push(server);
+    let paced = 0;
     const result = await executeTool(
       "generate_image",
       { prompt: "cat", model: "flux", width: 512, seed: 7, transparent: true },
-      await context({ apiBaseUrl: server.baseUrl, fetchImpl: fetch }),
+      await context({
+        apiBaseUrl: server.baseUrl,
+        fetchImpl: fetch,
+        pace: () => {
+          paced += 1;
+          return Promise.resolve();
+        },
+      }),
     );
+    expect(paced).toBe(1);
     expect(result.isError).toBeFalsy();
     expect(result.output).toContain("https://media.pollinations.ai/cat");
     expect(server.requests[0]!.url).toContain("model=flux");

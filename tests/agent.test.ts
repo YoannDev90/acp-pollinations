@@ -100,6 +100,7 @@ async function withAgent(
     permissionMode: "ask",
     // Compaction off by default so a test never gains a surprise model call.
     compactionThresholdTokens: 0,
+    requestIntervalMs: 0,
     // Skills off by default so a run never reads the machine's home
     // directory; a scenario that cares passes its own roots.
     skillRoots: [],
@@ -150,6 +151,7 @@ async function withUnopenedSession(
     maxTurnRequests: 8,
     permissionMode: "ask",
     compactionThresholdTokens: 0,
+    requestIntervalMs: 0,
     skillRoots: [],
     ...overrides,
     // After the spread, for the same reason as `withAgent`.
@@ -238,6 +240,7 @@ describe("createPollinationsAgent", () => {
         maxTurnRequests: 8,
         permissionMode: "ask",
         compactionThresholdTokens: 0,
+        requestIntervalMs: 0,
         skillRoots: [],
         defaultMode: "build",
         defaultReasoning: "medium",
@@ -1249,6 +1252,7 @@ describe("model picker", () => {
       maxTurnRequests: 8,
       permissionMode: "ask",
       compactionThresholdTokens: 0,
+      requestIntervalMs: 0,
       skillRoots: [],
       defaultMode: "build",
       defaultReasoning: "medium",
@@ -1424,6 +1428,7 @@ describe("model picker", () => {
       maxTurnRequests: 8,
       permissionMode: "ask",
       compactionThresholdTokens: 0,
+      requestIntervalMs: 0,
       skillRoots: [],
       defaultMode: "build",
       defaultReasoning: "medium",
@@ -1466,6 +1471,7 @@ describe("model picker", () => {
       maxTurnRequests: 8,
       permissionMode: "ask",
       compactionThresholdTokens: 0,
+      requestIntervalMs: 0,
       skillRoots: [],
       defaultMode: "build",
       defaultReasoning: "medium",
@@ -1524,6 +1530,7 @@ describe("session restore (load and resume)", () => {
       maxTurnRequests: 8,
       permissionMode: "ask",
       compactionThresholdTokens: 0,
+      requestIntervalMs: 0,
       sessionsDir: state.path,
       skillRoots: [],
       defaultMode: "build",
@@ -2319,6 +2326,7 @@ describe("compaction", () => {
       maxTurnRequests: 8,
       permissionMode: "ask",
       compactionThresholdTokens,
+      requestIntervalMs: 0,
       defaultMode: "build",
       defaultReasoning: "medium",
     };
@@ -2827,6 +2835,46 @@ describe("slash commands", () => {
       } finally {
         globalThis.fetch = original;
       }
+    });
+  });
+
+  it("reports pacing and today's spend through /limits", async () => {
+    const fetchImpl = (async (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith("/account/balance")) {
+        return new Response(
+          JSON.stringify({ balance: 1, accountBalance: { total: 1 } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/account/usage/daily")) {
+        return new Response(
+          JSON.stringify({ usage: [{ date: "2026-01-01", requests: 1, cost_usd: 0.25 }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ requests: 1, cost: 0.25 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    await withAgent([{ text: "unused" }], { requestIntervalMs: 5000 }, async ({ harness }) => {
+      await harness.prompt("/limits");
+      const text = agentText(harness.updates);
+      expect(text).toContain("Request interval: 5000 ms");
+      expect(text).toContain("Free accounts allow 1 request every 5 seconds");
+      expect(text).toContain("Today (2026-01-01): 1 request · $0.2500");
+    }, { agent: { fetchImpl } });
+  });
+
+  it("explains /limits without a loaded key", async () => {
+    await withAgent([{ text: "unused" }], {}, async ({ harness }) => {
+      await harness.ctx.request("logout", {});
+      await harness.prompt("/limits");
+      const text = agentText(harness.updates);
+      expect(text).toContain("Request interval: 0 ms");
+      expect(text).toContain("balance cannot be read");
     });
   });
 

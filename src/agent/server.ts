@@ -87,6 +87,7 @@ import type {
 import { connectMcpServers, mergeMcpBindings } from "../mcp/index.js";
 import type { McpServerConfig } from "../mcp/index.js";
 import { resolveMcpPresets } from "../mcp/presets.js";
+import { createRequestPacer } from "../net.js";
 
 /** ACP machine name for the agent, stable across releases: clients key on it. */
 export const AGENT_NAME = "pollinations";
@@ -244,6 +245,7 @@ export function createPollinationsAgent(
   // report a useful error instead of dying at startup.
   // Rebuilt by `authenticate` when the key was missing at startup; `logout`
   // keeps it so already-running sessions are not cut off mid-turn.
+  const pace = createRequestPacer(config.requestIntervalMs);
   let llm: PollinationsLlm | null =
     options.llm ??
     (config.apiKey
@@ -251,6 +253,7 @@ export function createPollinationsAgent(
           apiKey: config.apiKey,
           baseUrl: config.baseUrl,
           model: config.model,
+          pace,
         })
       : null);
 
@@ -602,6 +605,28 @@ export function createPollinationsAgent(
         return formatAccountReport(report);
       },
     },
+    limits: {
+      description: "Show request pacing, balance and today's spend",
+      takesArg: false,
+      run: async () => {
+        const interval = config.requestIntervalMs;
+        const lines = [
+          `Request interval: ${interval} ms`,
+          "Free accounts allow 1 request every 5 seconds; set POLLINATIONS_REQUEST_INTERVAL_MS=5000 to stay under it.",
+        ];
+        if (!config.apiKey) {
+          lines.push("No Pollinations API key is loaded, so the balance cannot be read.");
+          return lines.join("\n");
+        }
+        const report = await fetchAccountReport({
+          baseUrl: config.baseUrl,
+          apiKey: config.apiKey,
+          fetchImpl: options.fetchImpl,
+        });
+        lines.push(formatAccountReport(report));
+        return lines.join("\n");
+      },
+    },
     connections: {
       description: "Show connected apps and searchable toolkits",
       takesArg: true,
@@ -839,6 +864,7 @@ export function createPollinationsAgent(
         apiKey,
         baseUrl: config.baseUrl,
         model: config.model,
+        pace,
       });
     }
     authenticated = true;
@@ -2000,6 +2026,7 @@ export function createPollinationsAgent(
           apiBaseUrl: config.baseUrl,
           mediaBaseUrl: config.mediaBaseUrl,
           fetchImpl: options.fetchImpl,
+          pace,
           approve: ({ name, kind, title, rawInput }) =>
             requestPermission({
               client,

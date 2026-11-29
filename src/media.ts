@@ -1,4 +1,5 @@
 import { stripTrailingSlashes } from "./net.js";
+import type { RequestPacer } from "./net.js";
 
 /** Media families the native generation tools expose. */
 export type MediaKind = "image" | "video" | "audio" | "3d";
@@ -14,6 +15,8 @@ export type MediaGenerationOptions = {
   query?: Record<string, string | number | boolean | undefined>;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  /** Spaces generation starts for free accounts. */
+  pace?: RequestPacer;
   /** Injected for tests. Defaults to a five-second poll. */
   sleep?: (ms: number) => Promise<void>;
   /** Ceiling on the whole job. Defaults to ten minutes. */
@@ -101,6 +104,7 @@ type MediaResponse = {
 };
 
 async function request(url: string, options: MediaGenerationOptions): Promise<MediaResponse> {
+  await options.pace?.(options.signal);
   const fetchImpl = options.fetchImpl ?? fetch;
   try {
     const response = await fetchImpl(url, {
@@ -278,6 +282,7 @@ export type TranscribeOptions = {
   format?: string;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  pace?: RequestPacer;
 };
 
 /** Transcribes a local audio file through the OpenAI-compatible endpoint. */
@@ -301,6 +306,7 @@ export type EmbeddingOptions = {
   dimensions?: number;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  pace?: RequestPacer;
 };
 
 /** Creates text or multimodal embeddings. */
@@ -325,6 +331,7 @@ export type UploadOptions = {
   safe?: string;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  pace?: RequestPacer;
 };
 
 /** Uploads one local file and returns its public media URL. */
@@ -353,6 +360,7 @@ type ApiOptions = {
   apiKey: string;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  pace?: RequestPacer;
 };
 
 async function postForm(
@@ -384,6 +392,7 @@ async function apiJson(
   init: RequestInit,
   options: ApiOptions,
 ): Promise<Record<string, unknown>> {
+  await options.pace?.(options.signal);
   const fetchImpl = options.fetchImpl ?? fetch;
   let response: Response;
   try {

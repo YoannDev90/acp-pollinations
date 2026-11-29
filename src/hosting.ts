@@ -1,4 +1,5 @@
 import { stripTrailingSlashes } from "./net.js";
+import type { RequestPacer } from "./net.js";
 
 /** One published static site. */
 export type Site = {
@@ -21,6 +22,8 @@ export type HostingOptions = {
   apiKey: string;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  /** Spaces request starts for free accounts. */
+  pace?: RequestPacer;
 };
 
 /** A hosting or sandbox request the API refused. */
@@ -105,6 +108,7 @@ async function hostingRequest(
   init: RequestInit,
   options: HostingOptions,
 ): Promise<unknown> {
+  await options.pace?.(options.signal);
   const fetchImpl = options.fetchImpl ?? fetch;
   let response: Response;
   try {

@@ -84,6 +84,7 @@ export async function deploySiteTool(
     apiKey: resolved.apiKey,
     fetchImpl: ctx.fetchImpl,
     signal: ctx.signal,
+    pace: ctx.pace,
   });
   const skipped =
     collected.skipped > 0 ? `\nSkipped ${collected.skipped} secret or transient file(s).` : "";
@@ -149,6 +150,7 @@ export async function listSitesTool(
     apiKey: resolved.apiKey,
     fetchImpl: ctx.fetchImpl,
     signal: ctx.signal,
+    pace: ctx.pace,
   });
   if (result.sites.length === 0) return { output: "No sites are published on this account." };
   const limits = result.limits ? `\nLimits: ${JSON.stringify(result.limits)}` : "";
@@ -172,6 +174,7 @@ export async function deleteSiteTool(
     apiKey: resolved.apiKey,
     fetchImpl: ctx.fetchImpl,
     signal: ctx.signal,
+    pace: ctx.pace,
   });
   return { output: `Deleted site ${name}.` };
 }
@@ -195,6 +198,7 @@ export async function createSandboxTool(
     ...(timeout !== undefined ? { timeout } : {}),
     fetchImpl: ctx.fetchImpl,
     signal: ctx.signal,
+    pace: ctx.pace,
   });
   return { output: clipText(JSON.stringify(sandbox, null, 2)) };
 }
@@ -210,6 +214,7 @@ export async function listSandboxesTool(
     apiKey: resolved.apiKey,
     fetchImpl: ctx.fetchImpl,
     signal: ctx.signal,
+    pace: ctx.pace,
   });
   return { output: clipText(JSON.stringify(sandboxes, null, 2)) };
 }
@@ -227,6 +232,7 @@ export async function deleteSandboxTool(
     apiKey: resolved.apiKey,
     fetchImpl: ctx.fetchImpl,
     signal: ctx.signal,
+    pace: ctx.pace,
   });
   return { output: `Deleted sandbox ${id}.` };
 }

@@ -38,6 +38,7 @@ function configWith(overrides: Partial<AgentConfig> = {}): AgentConfig {
     maxTurnRequests: 8,
     permissionMode: "ask",
     compactionThresholdTokens: 0,
+    requestIntervalMs: 0,
     defaultMode: "build",
     defaultReasoning: "medium",
     ...overrides,

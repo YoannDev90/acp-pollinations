@@ -85,6 +85,8 @@ export type AgentConfig = {
   mediaBaseUrl?: string;
   /** Hosted MCP preset ids, resolved against the public catalogue. */
   mcpPresets?: string[];
+  /** Minimum delay between Pollinations request starts, in milliseconds. */
+  requestIntervalMs: number;
   /** Maximum number of model requests within one prompt turn. */
   maxTurnRequests: number;
   /**
@@ -432,6 +434,12 @@ export function resolveEnvConfig(
       "",
     10,
   );
+  const requestInterval = Number.parseInt(
+    env.POLLINATIONS_REQUEST_INTERVAL_MS ??
+      scalarOption(configFile.request_interval_ms, configFile.requestIntervalMs) ??
+      "0",
+    10,
+  );
   const home = homeDir(env);
 
   const skillRoots = skillRootsOption(env, configFile);
@@ -502,6 +510,8 @@ export function resolveEnvConfig(
     authScope,
     mediaBaseUrl: stripTrailingSlashes(mediaBaseUrl),
     ...(mcpPresets !== undefined ? { mcpPresets } : {}),
+    requestIntervalMs:
+      Number.isFinite(requestInterval) && requestInterval >= 0 ? requestInterval : 0,
     credentialsFile: join(home, "credentials.json"),
     maxTurnRequests:
       Number.isFinite(maxTurnRequests) && maxTurnRequests >= 0
@@ -728,6 +738,12 @@ export async function describeSettings(
       variable: "ACP_SKILL_ROOTS",
       keys: ["skill_roots", "skillRoots"],
       emptyOverrides: true,
+    },
+    {
+      label: "request_interval_ms",
+      value: String(config.requestIntervalMs),
+      variable: "POLLINATIONS_REQUEST_INTERVAL_MS",
+      keys: ["request_interval_ms", "requestIntervalMs"],
     },
     {
       label: "mcp_presets",

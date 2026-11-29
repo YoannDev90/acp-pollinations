@@ -1,5 +1,11 @@
 import { DEFAULT_MODEL } from "./config.js";
-import { isRetryableStatus, retryDelayMs, sleep, stripTrailingSlashes } from "./net.js";
+import {
+  isRetryableStatus,
+  retryDelayMs,
+  sleep,
+  stripTrailingSlashes,
+} from "./net.js";
+import type { RequestPacer } from "./net.js";
 import { createSseParser } from "./sse.js";
 
 /**
@@ -126,6 +132,8 @@ export type PollinationsLlmOptions = {
   fetchImpl?: typeof fetch;
   /** Per-request timeout. Defaults to 10 minutes (tool turns can be slow). */
   timeoutMs?: number;
+  /** Spaces request starts for free accounts (one request every five seconds). */
+  pace?: RequestPacer;
 };
 
 /**
@@ -156,6 +164,7 @@ export class PollinationsLlm {
   private readonly model: string;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
+  private readonly pace: RequestPacer;
 
   constructor(options: PollinationsLlmOptions) {
     if (!options.apiKey) throw new LlmError("A Pollinations API key is required");
@@ -164,6 +173,7 @@ export class PollinationsLlm {
     this.model = options.model ?? DEFAULT_MODEL;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.timeoutMs = options.timeoutMs ?? 600_000;
+    this.pace = options.pace ?? (() => Promise.resolve());
   }
 
   /** Model used for requests, useful for logging and `agentInfo`. */
@@ -184,6 +194,7 @@ export class PollinationsLlm {
     let promptCaching = params.promptCaching === true;
 
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      await this.pace(params.signal);
       const controller = new AbortController();
       const onAbort = () => controller.abort();
       params.signal?.addEventListener("abort", onAbort, { once: true });

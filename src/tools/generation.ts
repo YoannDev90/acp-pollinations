@@ -75,6 +75,7 @@ export async function runMediaTool(
     apiKey: resolved.apiKey,
     fetchImpl: ctx.fetchImpl,
     signal: ctx.signal,
+    pace: ctx.pace,
     query: mediaQuery(input),
   });
 
@@ -133,6 +134,7 @@ export async function transcribeAudioTool(
     ...(stringOf(input.format) ? { format: stringOf(input.format) as string } : {}),
     fetchImpl: ctx.fetchImpl,
     signal: ctx.signal,
+    pace: ctx.pace,
   });
   return { output: transcriptText(payload), }
 
@@ -159,6 +161,7 @@ export async function embeddingsTool(
     ...(dimensions !== undefined ? { dimensions } : {}),
     fetchImpl: ctx.fetchImpl,
     signal: ctx.signal,
+    pace: ctx.pace,
   });
   const json = JSON.stringify(payload, null, 2);
   const path = stringOf(input.path);
@@ -189,6 +192,7 @@ export async function uploadMediaTool(
     ...(input.privacy === true ? { safe: "privacy" } : {}),
     fetchImpl: ctx.fetchImpl,
     signal: ctx.signal,
+    pace: ctx.pace,
   });
   return { output: `Uploaded ${result.url}\nId: ${result.id}` };
 }

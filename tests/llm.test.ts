@@ -78,6 +78,24 @@ describe("PollinationsLlm", () => {
     await server.close();
   });
 
+  it("paces every attempt before sending it", async () => {
+    const server = await startFakeLlmServer([{ text: "hello" }]);
+    const signals: Array<AbortSignal | undefined> = [];
+    const llm = new PollinationsLlm({
+      apiKey: "sk_test",
+      baseUrl: server.baseUrl,
+      model: "test-model",
+      pace: (signal) => {
+        signals.push(signal);
+        return Promise.resolve();
+      },
+    });
+
+    await runChatWith(llm, { signal: new AbortController().signal });
+    expect(signals).toHaveLength(1);
+    await server.close();
+  });
+
   it("reassembles tool calls whose arguments arrive in pieces", async () => {
     const server = await startFakeLlmServer([
       { toolCalls: [{ name: "write_file", arguments: '{"path":"/tmp/x.txt","content":"abc"}' }] },

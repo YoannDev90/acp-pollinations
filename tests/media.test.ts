@@ -540,3 +540,23 @@ describe("uploadMedia", () => {
     expect(DEFAULT_MEDIA_BASE_URL).toBe("https://media.pollinations.ai");
   });
 });
+
+  it("paces the generation request", async () => {
+    const server = await fakeServer(() => ({
+      headers: { Link: '<https://media.pollinations.ai/cat>; rel="enclosure"' },
+      body: "binary",
+    }));
+    let paced = 0;
+    await generateMedia({
+      kind: "image",
+      prompt: "a cat",
+      baseUrl: server.baseUrl,
+      apiKey: "sk_test",
+      pace: () => {
+        paced += 1;
+        return Promise.resolve();
+      },
+    });
+    expect(paced).toBe(1);
+  });
+
