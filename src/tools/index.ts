@@ -19,6 +19,11 @@ import { resolveInRoots } from "../paths.js";
 import { findSkill, readSkillBody } from "../skills.js";
 import type { Skill } from "../skills.js";
 import {
+  deleteSiteTool,
+  deploySiteTool,
+  listSitesTool,
+} from "./hosting.js";
+import {
   embeddingsTool,
   generate3dTool,
   generateAudioTool,
@@ -56,7 +61,10 @@ export type ToolName =
   | "generate_3d"
   | "transcribe_audio"
   | "create_embeddings"
-  | "upload_media";
+  | "upload_media"
+  | "deploy_site"
+  | "list_sites"
+  | "delete_site";
 
 /** A place in a file the client can open, to follow what the agent did. */
 export type ToolLocation = { path: string; line?: number };
@@ -477,6 +485,48 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       },
     },
   },
+  deploy_site: {
+    kind: "other",
+    mutating: true,
+    title: (input) => `Deploy site ${argText(input.name, "")}`,
+    function: {
+      name: "deploy_site",
+      description:
+        "Publish a directory as a static site at https://<name>.pollinations.app. Only inline files up to 5 MiB and 1000 files are accepted; .env, keys, credentials, .git, and node_modules are never uploaded.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Lowercase DNS label for the site" },
+          directory: { type: "string", description: "Workspace directory to publish; defaults to the workspace root" },
+        },
+        required: ["name"],
+      },
+    },
+  },
+  list_sites: {
+    kind: "read",
+    mutating: false,
+    title: () => "List published sites",
+    function: {
+      name: "list_sites",
+      description: "List the static sites owned by the account, with their URLs and plan limits.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  delete_site: {
+    kind: "other",
+    mutating: true,
+    title: (input) => `Delete site ${argText(input.name, "")}`,
+    function: {
+      name: "delete_site",
+      description: "Delete one published static site by name.",
+      parameters: {
+        type: "object",
+        properties: { name: { type: "string", description: "Site name" } },
+        required: ["name"],
+      },
+    },
+  },
   generate_3d: {
     kind: "other",
     mutating: true,
@@ -590,6 +640,12 @@ export async function executeTool(
         return await embeddingsTool(input, ctx);
       case "upload_media":
         return await uploadMediaTool(input, ctx);
+      case "deploy_site":
+        return await deploySiteTool(input, ctx);
+      case "list_sites":
+        return await listSitesTool(input, ctx);
+      case "delete_site":
+        return await deleteSiteTool(input, ctx);
       default:
         return { output: `Unknown tool: ${name}`, isError: true };
     }
