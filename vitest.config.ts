@@ -18,13 +18,12 @@ export default defineConfig({
       // never reaches this report, so it would always read 0%.
       include: ["src/**"],
       reporter: ["text", "lcov"],
-      // Keep coverage thresholds high enough to catch regressions without
-      // making incidental gaps block CI.
+      // Product code stays fully covered; any gap is a regression.
       thresholds: {
-        statements: 95,
-        branches: 95,
-        functions: 95,
-        lines: 95,
+        statements: 100,
+        branches: 100,
+        functions: 100,
+        lines: 100,
       },
     },
   },
