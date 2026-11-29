@@ -239,6 +239,14 @@ File and shell tools run inside the session workspace root set:
 | `read_skill`  | read    | no       |
 | `ask_user`    | other   | no       |
 
+Pollinations media and hosting tools are also available: `generate_image`,
+`edit_image`, `generate_video`, `generate_audio`, `generate_3d`,
+`transcribe_audio`, `create_embeddings`, `upload_media`, `deploy_site`,
+`list_sites`, `delete_site`, `create_sandbox`, `list_sandboxes`, and
+`delete_sandbox`. They spend Pollen except for the read-only listings. Pass
+`edit_image` a public URL or data URI; upload local files with `upload_media`
+first.
+
 Mutating tools raise `session/request_permission` in `ask` mode. Read-only tools
 run without prompting. Plan mode disables mutations entirely.
 

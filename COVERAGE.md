@@ -67,6 +67,20 @@ Legend: ✅ implemented, ❌ not implemented (optional in most cases).
 | `read_skill` | ✅ | read | no |
 | `ask_user` | ✅ | other | no |
 | `bash` | ✅ | execute | yes |
+| `generate_image` | ✅ | other | yes |
+| `edit_image` | ✅ | other | yes |
+| `generate_video` | ✅ | other | yes |
+| `generate_audio` | ✅ | other | yes |
+| `generate_3d` | ✅ | other | yes |
+| `transcribe_audio` | ✅ | other | yes |
+| `create_embeddings` | ✅ | other | yes |
+| `upload_media` | ✅ | other | yes |
+| `deploy_site` | ✅ | other | yes |
+| `list_sites` | ✅ | read | no |
+| `delete_site` | ✅ | other | yes |
+| `create_sandbox` | ✅ | other | yes |
+| `list_sandboxes` | ✅ | read | no |
+| `delete_sandbox` | ✅ | other | yes |
 
 File and shell tools are confined to the session workspace root set (symlinks resolved).
 
