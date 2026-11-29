@@ -581,7 +581,7 @@ export function createPollinationsAgent(
         const report = await fetchAccountReport({
           baseUrl: config.baseUrl,
           apiKey: config.apiKey,
-          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          fetchImpl: options.fetchImpl,
         });
         return formatAccountReport(report);
       },
@@ -1957,6 +1957,9 @@ export function createPollinationsAgent(
           clientCapabilities: capabilities,
           signal,
           mcpTools: session.mcpTools,
+          apiKey: config.apiKey,
+          apiBaseUrl: config.baseUrl,
+          fetchImpl: options.fetchImpl,
           approve: ({ name, kind, title, rawInput }) =>
             requestPermission({
               client,

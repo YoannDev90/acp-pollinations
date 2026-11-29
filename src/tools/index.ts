@@ -18,6 +18,7 @@ import { ToolError } from "../errors.js";
 import { resolveInRoots } from "../paths.js";
 import { findSkill, readSkillBody } from "../skills.js";
 import type { Skill } from "../skills.js";
+import { generateImageTool } from "./generation.js";
 
 export { ToolError } from "../errors.js";
 
@@ -40,7 +41,8 @@ export type ToolName =
   | "list_skills"
   | "read_skill"
   | "ask_user"
-  | "bash";
+  | "bash"
+  | "generate_image";
 
 /** A place in a file the client can open, to follow what the agent did. */
 export type ToolLocation = { path: string; line?: number };
@@ -80,6 +82,12 @@ export type ToolContext = {
   mode?: string;
   /** Absolute paths the session may touch: `cwd` plus additional directories. */
   roots: string[];
+  /** Pollinations key for native API tools; absent until authentication. */
+  apiKey?: string;
+  /** Pollinations API host used by native API tools. */
+  apiBaseUrl?: string;
+  /** Injected HTTP client, so tests never reach the network. */
+  fetchImpl?: typeof fetch;
   client: AgentContext;
   clientCapabilities: ClientCapabilities | null;
   signal: AbortSignal;
@@ -320,6 +328,28 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       },
     },
   },
+  generate_image: {
+    kind: "other",
+    mutating: true,
+    title: (input) => `Generate image ${truncate(argText(input.prompt, ""), 60)}`,
+    function: {
+      name: "generate_image",
+      description:
+        "Generate an image with Pollinations and return its public URL. Use it for diagrams, icons, illustrations, and other project assets. Generation spends Pollen.",
+      parameters: {
+        type: "object",
+        properties: {
+          prompt: { type: "string", description: "Image description" },
+          model: { type: "string", description: "Image model id from the catalogue" },
+          width: { type: "integer", description: "Output width in pixels" },
+          height: { type: "integer", description: "Output height in pixels" },
+          seed: { type: "integer", description: "Seed for a repeatable composition" },
+          transparent: { type: "boolean", description: "Ask for a transparent background" },
+        },
+        required: ["prompt"],
+      },
+    },
+  },
 };
 
 /** The OpenAI tool definitions sent to the model. */
@@ -398,6 +428,8 @@ export async function executeTool(
         return await askUserTool(input, ctx);
       case "bash":
         return await bashTool(input, ctx);
+      case "generate_image":
+        return await generateImageTool(input, ctx);
       default:
         return { output: `Unknown tool: ${name}`, isError: true };
     }
