@@ -26,6 +26,7 @@ describe("maskSecrets", () => {
 
   it("masks known token formats", () => {
     expect(maskSecrets("sk-abcdefghijklmnopqrstuvwxyz")).toBe(REDACTED);
+    expect(maskSecrets("sk_abcdefghijklmnopqrstuvwxyz")).toBe(REDACTED);
     expect(maskSecrets("Bearer abcdefghijklmnopqrstuvwxyz0123456789")).toBe(
       `Bearer ${REDACTED}`,
     );

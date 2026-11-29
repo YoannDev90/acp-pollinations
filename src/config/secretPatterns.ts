@@ -21,8 +21,8 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = [
     mask: (_match, replacement) => `OTP: ${replacement}`,
   },
   {
-    // OpenAI / Anthropic style keys: sk-..., sk-ant-...
-    pattern: /\bsk-[A-Za-z0-9_-]{20,}\b/g,
+    // OpenAI / Anthropic / Pollinations style keys: sk-..., sk-ant-..., sk_...
+    pattern: /\bsk[_-][A-Za-z0-9_-]{20,}\b/g,
     mask: (_match, replacement) => replacement,
   },
   {
