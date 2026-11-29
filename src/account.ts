@@ -308,6 +308,108 @@ function money(amount: number, digits = 2): string {
   return `$${amount.toFixed(digits)}`;
 }
 
+/** One quest from `GET /account/quests`. */
+export type Quest = {
+  id: string;
+  title: string;
+  state: string;
+  reward: number;
+  url: string | null;
+};
+
+/** One earned quest reward from `GET /account/quests/rewards`. */
+export type QuestReward = {
+  title: string;
+  pollen: number;
+  claimed: boolean;
+  url: string | null;
+};
+
+/** Everything `/quests` could read, with failures kept as text. */
+export type QuestReport = {
+  quests: Quest[];
+  rewards: QuestReward[];
+  errors: string[];
+};
+
+/** Reads the quest catalogue with this account's status and earned rewards. */
+export async function fetchQuestReport(options: AccountReportOptions): Promise<QuestReport> {
+  const baseUrl = stripTrailingSlashes(options.baseUrl);
+  const questsResponse = await accountRequest(`${baseUrl}/account/quests`, options);
+  const rewardsResponse = await accountRequest(`${baseUrl}/account/quests/rewards`, options);
+  const errors: string[] = [];
+  if (!questsResponse.ok) errors.push(describeAccountError(questsResponse));
+  if (!rewardsResponse.ok) errors.push(describeAccountError(rewardsResponse));
+  return {
+    quests: parseQuests(questsResponse.payload),
+    rewards: parseRewards(rewardsResponse.payload),
+    errors,
+  };
+}
+
+/** Renders the report as the compact text `/quests` returns. */
+export function formatQuestReport(report: QuestReport): string {
+  const available = report.quests.filter((quest) => quest.state === "available");
+  const completed = report.quests.filter((quest) => quest.state === "completed");
+  const comingSoon = report.quests.filter((quest) => quest.state === "coming_soon");
+  const lines = [`Quests: ${available.length} available · ${completed.length} completed`];
+  if (comingSoon.length > 0) lines[0] += ` · ${comingSoon.length} coming soon`;
+  for (const quest of available.slice(0, 10)) {
+    lines.push(`- ${quest.title}: ${quest.reward} pollen${quest.url ? ` · ${quest.url}` : ""}`);
+  }
+  if (available.length > 10) lines.push(`… and ${available.length - 10} more`);
+
+  const unclaimed = report.rewards.filter((reward) => !reward.claimed);
+  if (unclaimed.length > 0) {
+    const pollen = unclaimed.reduce((total, reward) => total + reward.pollen, 0);
+    lines.push(`Unclaimed rewards: ${unclaimed.length} · ${pollen} pollen`);
+    for (const reward of unclaimed.slice(0, 5)) {
+      lines.push(`- ${reward.title}: ${reward.pollen} pollen${reward.url ? ` · ${reward.url}` : ""}`);
+    }
+  }
+
+  for (const error of report.errors) lines.push(`Note: ${error}`);
+  return lines.join("\n");
+}
+
+function parseQuests(payload: Record<string, unknown> | null): Quest[] {
+  const entries = payload?.quests;
+  if (!Array.isArray(entries)) return [];
+  const quests: Quest[] = [];
+  for (const entry of entries) {
+    const item = objectOf(entry);
+    const id = textOf(item?.id);
+    const title = textOf(item?.title);
+    if (!id || !title) continue;
+    quests.push({
+      id,
+      title,
+      state: textOf(item?.state) ?? textOf(item?.status) ?? "available",
+      reward: numberOf(item?.rewardAmount) ?? 0,
+      url: textOf(item?.url),
+    });
+  }
+  return quests;
+}
+
+function parseRewards(payload: Record<string, unknown> | null): QuestReward[] {
+  const entries = payload?.rewards;
+  if (!Array.isArray(entries)) return [];
+  const rewards: QuestReward[] = [];
+  for (const entry of entries) {
+    const item = objectOf(entry);
+    const title = textOf(item?.title);
+    if (!title) continue;
+    rewards.push({
+      title,
+      pollen: numberOf(item?.pollenAmount) ?? 0,
+      claimed: textOf(item?.claimedAt) !== null,
+      url: textOf(item?.url),
+    });
+  }
+  return rewards;
+}
+
 /** One Composio account already connected to the Pollinations account. */
 export type ConnectedApp = {
   id: string;

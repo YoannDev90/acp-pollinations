@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import {
   fetchAccountReport,
   fetchConnections,
+  fetchQuestReport,
   formatAccountReport,
   formatConnections,
+  formatQuestReport,
 } from "../src/account.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -303,6 +305,108 @@ describe("account report", () => {
     await fetchAccountReport({ ...options(fetchImpl), timeoutMs: 5 });
     const init = (fetchImpl as unknown as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls[0]?.[1];
     expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer sk_test");
+  });
+});
+
+describe("quest report", () => {
+  it("lists open quests and unclaimed rewards", async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (input: string | URL) => {
+      const url = String(input);
+      seen.push(url);
+      if (url.endsWith("/account/quests")) {
+        return jsonResponse({
+          quests: [
+            {
+              id: "profile",
+              title: "Set up profile",
+              state: "available",
+              rewardAmount: 100,
+              url: "https://pollinations.ai/quests/profile",
+            },
+            { id: "share", title: "Share", status: "available" },
+            { id: "first", title: "First request", state: "completed", rewardAmount: 50 },
+            { id: "soon", title: "Soon", state: "coming_soon", rewardAmount: 25 },
+            { id: "plain", title: "Third", rewardAmount: "10" },
+            { id: "no-title" },
+            { title: "No id" },
+            "ignored",
+          ],
+        });
+      }
+      return jsonResponse({
+        rewards: [
+          {
+            title: "Welcome",
+            pollenAmount: 10,
+            claimedAt: "2026-01-01",
+            url: "https://pollinations.ai/rewards/welcome",
+          },
+          {
+            title: "First quest",
+            pollenAmount: 5,
+            claimedAt: null,
+            url: "https://pollinations.ai/rewards/first",
+          },
+          { title: "Bonus", claimedAt: null },
+          { pollenAmount: 99 },
+        ],
+      });
+    }) as typeof fetch;
+
+    const report = await fetchQuestReport(options(fetchImpl));
+    expect(seen).toEqual([
+      "https://gen.test/account/quests",
+      "https://gen.test/account/quests/rewards",
+    ]);
+    expect(report.errors).toEqual([]);
+    expect(report.quests).toHaveLength(5);
+    expect(report.rewards).toHaveLength(3);
+    expect(formatQuestReport(report)).toBe(
+      "Quests: 3 available · 1 completed · 1 coming soon\n" +
+        "- Set up profile: 100 pollen · https://pollinations.ai/quests/profile\n" +
+        "- Share: 0 pollen\n" +
+        "- Third: 10 pollen\n" +
+        "Unclaimed rewards: 2 · 5 pollen\n" +
+        "- First quest: 5 pollen · https://pollinations.ai/rewards/first\n" +
+        "- Bonus: 0 pollen",
+    );
+  });
+
+  it("truncates a long open list and stays quiet without unclaimed rewards", async () => {
+    const quests = Array.from({ length: 11 }, (_, index) => ({
+      id: `q${index}`,
+      title: `Quest ${index}`,
+      state: "available",
+      rewardAmount: 1,
+    }));
+    const fetchImpl = (async (input: string | URL) => {
+      const url = String(input);
+      return url.endsWith("/account/quests")
+        ? jsonResponse({ quests })
+        : jsonResponse({
+            rewards: [
+              { title: "Done", pollenAmount: 1, claimedAt: "2026-01-01" },
+            ],
+          });
+    }) as typeof fetch;
+
+    const text = formatQuestReport(await fetchQuestReport(options(fetchImpl)));
+    expect(text).toContain("Quests: 11 available · 0 completed");
+    expect(text).toContain("… and 1 more");
+    expect(text).not.toContain("Unclaimed rewards");
+  });
+
+  it("keeps endpoint failures as notes", async () => {
+    const fetchImpl = (async () =>
+      jsonResponse({ error: { code: "FORBIDDEN", message: "missing scope" } }, 403)) as typeof fetch;
+    const report = await fetchQuestReport(options(fetchImpl));
+    expect(report.quests).toEqual([]);
+    expect(report.rewards).toEqual([]);
+    expect(report.errors).toHaveLength(2);
+    const text = formatQuestReport(report);
+    expect(text).toContain("Quests: 0 available · 0 completed");
+    expect(text).toContain("cannot read account usage");
   });
 });
 
