@@ -81,3 +81,24 @@ export function generateImageTool(
 ): Promise<ToolExecutionResult> {
   return runMediaTool("generate_image", "image", "prompt", input, ctx);
 }
+
+export function generateVideoTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  return runMediaTool("generate_video", "video", "prompt", input, ctx);
+}
+
+export function generateAudioTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  return runMediaTool("generate_audio", "audio", "text", input, ctx);
+}
+
+export function generate3dTool(
+  input: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolExecutionResult> {
+  return runMediaTool("generate_3d", "3d", "prompt", input, ctx);
+}

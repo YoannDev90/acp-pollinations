@@ -106,3 +106,66 @@ describe("generate_image", () => {
     expect(result.output).toContain("INSUFFICIENT_BALANCE");
   });
 });
+
+describe("media generation tools", () => {
+  const cases: Array<{
+    name: "generate_video" | "generate_audio" | "generate_3d";
+    input: Record<string, unknown>;
+    path: string;
+    field: string;
+    query: string[];
+  }> = [
+    {
+      name: "generate_video",
+      input: { prompt: "a river", model: "veo", duration: 4, aspectRatio: "16:9", image: "https://example.com/a.png", seed: 3 },
+      path: "/video/",
+      field: "prompt",
+      query: ["model=veo", "duration=4", "aspectRatio=16%3A9", "image=https%3A%2F%2Fexample.com%2Fa.png", "seed=3"],
+    },
+    {
+      name: "generate_audio",
+      input: { text: "hello", voice: "nova", response_format: "mp3", seconds: 2, instrumental: "true" },
+      path: "/audio/",
+      field: "text",
+      query: ["voice=nova", "response_format=mp3", "seconds=2", "instrumental=true"],
+    },
+    {
+      name: "generate_3d",
+      input: { prompt: "a cube", model: "trellis", resolution: "high", image: "https://example.com/a.png", seed: 9 },
+      path: "/3d/",
+      field: "prompt",
+      query: ["model=trellis", "resolution=high", "image=https%3A%2F%2Fexample.com%2Fa.png", "seed=9"],
+    },
+  ];
+
+  for (const entry of cases) {
+    it(`${entry.name} generates through its own route`, async () => {
+      const server = await startFakeApiServer(() => ({
+        headers: { Link: `<https://media.pollinations.ai/${entry.name}>; rel="enclosure"` },
+      }));
+      servers.push(server);
+      const result = await executeTool(
+        entry.name,
+        entry.input,
+        await context({ apiBaseUrl: server.baseUrl, fetchImpl: fetch }),
+      );
+      expect(result.isError).toBeFalsy();
+      expect(result.output).toContain(`https://media.pollinations.ai/${entry.name}`);
+      expect(server.requests[0]!.url).toContain(entry.path);
+      for (const fragment of entry.query) expect(server.requests[0]!.url).toContain(fragment);
+      expect(TOOL_DEFINITIONS[entry.name].mutating).toBe(true);
+    });
+
+    it(`${entry.name} requires ${entry.field}`, async () => {
+      const result = await executeTool(entry.name, { [entry.field]: " " }, await context());
+      expect(result.isError).toBe(true);
+      expect(result.output).toContain(`non-empty \`${entry.field}\``);
+    });
+  }
+
+  it("titles the media tools from their input", () => {
+    expect(TOOL_DEFINITIONS.generate_video.title({ prompt: "clip" })).toBe("Generate video clip");
+    expect(TOOL_DEFINITIONS.generate_audio.title({ text: "hello" })).toBe("Generate audio hello");
+    expect(TOOL_DEFINITIONS.generate_3d.title({ prompt: "cube" })).toBe("Generate 3D cube");
+  });
+});

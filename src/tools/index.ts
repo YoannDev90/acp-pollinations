@@ -18,7 +18,12 @@ import { ToolError } from "../errors.js";
 import { resolveInRoots } from "../paths.js";
 import { findSkill, readSkillBody } from "../skills.js";
 import type { Skill } from "../skills.js";
-import { generateImageTool } from "./generation.js";
+import {
+  generate3dTool,
+  generateAudioTool,
+  generateImageTool,
+  generateVideoTool,
+} from "./generation.js";
 
 export { ToolError } from "../errors.js";
 
@@ -42,7 +47,10 @@ export type ToolName =
   | "read_skill"
   | "ask_user"
   | "bash"
-  | "generate_image";
+  | "generate_image"
+  | "generate_video"
+  | "generate_audio"
+  | "generate_3d";
 
 /** A place in a file the client can open, to follow what the agent did. */
 export type ToolLocation = { path: string; line?: number };
@@ -335,7 +343,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
     function: {
       name: "generate_image",
       description:
-        "Generate an image with Pollinations and return its public URL. Use it for diagrams, icons, illustrations, and other project assets. Generation spends Pollen.",
+        "Generate an image with Pollinations and return its public URL alongside the stored JPEG, PNG, or WebP. Use it for diagrams, icons, illustrations, and other project assets. Generation spends Pollen.",
       parameters: {
         type: "object",
         properties: {
@@ -345,6 +353,71 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
           height: { type: "integer", description: "Output height in pixels" },
           seed: { type: "integer", description: "Seed for a repeatable composition" },
           transparent: { type: "boolean", description: "Ask for a transparent background" },
+        },
+        required: ["prompt"],
+      },
+    },
+  },
+  generate_video: {
+    kind: "other",
+    mutating: true,
+    title: (input) => `Generate video ${truncate(argText(input.prompt, ""), 60)}`,
+    function: {
+      name: "generate_video",
+      description:
+        "Generate an MP4 video with Pollinations. Video jobs take minutes, so the tool uses the async job API and returns the stored media URL. A first-frame image URL may guide the result.",
+      parameters: {
+        type: "object",
+        properties: {
+          prompt: { type: "string", description: "Video description or motion prompt" },
+          model: { type: "string", description: "Video model id from the catalogue" },
+          duration: { type: "integer", description: "Requested duration in seconds" },
+          aspectRatio: { type: "string", description: "Aspect ratio such as 16:9 or 9:16" },
+          image: { type: "string", description: "Public HTTPS URL of the first frame" },
+          seed: { type: "integer", description: "Seed for a repeatable generation" },
+        },
+        required: ["prompt"],
+      },
+    },
+  },
+  generate_audio: {
+    kind: "other",
+    mutating: true,
+    title: (input) => `Generate audio ${truncate(argText(input.text, ""), 60)}`,
+    function: {
+      name: "generate_audio",
+      description:
+        "Generate speech, music, or a sound effect with Pollinations. Returns the stored audio URL. Use `voice` for speech and `instrumental` for music.",
+      parameters: {
+        type: "object",
+        properties: {
+          text: { type: "string", description: "Text to speak or a music description" },
+          model: { type: "string", description: "Audio model id from the catalogue" },
+          voice: { type: "string", description: "Voice name for speech models" },
+          response_format: { type: "string", description: "mp3, wav, or opus when supported" },
+          seconds: { type: "number", description: "Requested duration for music or effects" },
+          instrumental: { type: "string", description: "Ask a music model for an instrumental" },
+        },
+        required: ["text"],
+      },
+    },
+  },
+  generate_3d: {
+    kind: "other",
+    mutating: true,
+    title: (input) => `Generate 3D ${truncate(argText(input.prompt, ""), 60)}`,
+    function: {
+      name: "generate_3d",
+      description:
+        "Generate a GLB 3D model with Pollinations. Many models need a reference image URL; Trellis ignores the text prompt and uses the image. 3D always spends paid balance, never Quest balance.",
+      parameters: {
+        type: "object",
+        properties: {
+          prompt: { type: "string", description: "3D object description" },
+          model: { type: "string", description: "3D model id from the catalogue" },
+          image: { type: "string", description: "Public HTTPS reference image URL" },
+          resolution: { type: "string", description: "low, medium, or high for Trellis 2" },
+          seed: { type: "integer", description: "Seed for a repeatable generation" },
         },
         required: ["prompt"],
       },
@@ -430,6 +503,12 @@ export async function executeTool(
         return await bashTool(input, ctx);
       case "generate_image":
         return await generateImageTool(input, ctx);
+      case "generate_video":
+        return await generateVideoTool(input, ctx);
+      case "generate_audio":
+        return await generateAudioTool(input, ctx);
+      case "generate_3d":
+        return await generate3dTool(input, ctx);
       default:
         return { output: `Unknown tool: ${name}`, isError: true };
     }
